@@ -76,7 +76,9 @@
     "checkinSomething": "Mich beschäftigt etwas",
     "checkinWhat": "Was beschäftigt dich?",
     "checkinOther": "Etwas anderes erzählen",
-    "checkinBack": "Doch alles gut"
+    "checkinBack": "Doch alles gut",
+    "familyEmpty": "Hier ist noch niemand eingetragen.",
+    "micError": "Ich konnte dich leider nicht hören. Bitte tippe deine Frage ein."
   },
   "weekdaysShort": [
     "Mo",

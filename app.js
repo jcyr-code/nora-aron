@@ -127,7 +127,7 @@ function homeSentence() { return t("youAreHome", { place: data.profile.city ? t(
 /* ---------- Schedule ---------- */
 
 function todaysEntries(d = new Date()) {
-  return data.schedule.filter(e => (e.days || []).includes(dayIdx(d))).sort((a, b) => toMin(a.from) - toMin(b.from));
+  return data.schedule.filter(e => e.from && (e.title || e.say) && (e.days || []).includes(dayIdx(d))).sort((a, b) => toMin(a.from) - toMin(b.from));
 }
 function timeText(e) { return e.to ? t("between", { from: e.from, to: e.to }) : t("at", { from: e.from }); }
 function nextEntry() {
@@ -162,6 +162,7 @@ function visitStatus(title, d = new Date()) {
   return parts.map(cap).join(" ");
 }
 const cap = x => x ? x.charAt(0).toUpperCase() + x.slice(1) : x;
+const entryTitle = e => e.title || e.say;
 function entrySpeech(e) { return e.say || (e.title + ", " + timeText(e) + "."); }
 
 const announced = {}; // id -> last announce timestamp (ms)
@@ -176,8 +177,11 @@ function checkReminders() {
     const last = announced[key];
     const repeat = (Number(e.repeatEvery) || 0) * 60000;
     if (!last || (repeat && now - last >= repeat)) {
+      if (setupOpen()) return; // relatives are in the settings: remind afterwards
       announced[key] = now;
       wake();
+      if (!$("panel").classList.contains("hidden")) closePanel(); // the reminder must be visible
+      $("ask").classList.add("hidden"); checkinEnd("none");
       say(entrySpeech(e));
     }
   }
@@ -264,7 +268,7 @@ function renderHome() {
   $("sleepTime").textContent = fmtTime(d);
   $("sleepDay").textContent = fmtWeekday(d) + ", " + fmtDate(d);
   const n = nextEntry();
-  $("nextBox").innerHTML = n ? "<b>" + esc(t("next")) + "</b>" + esc(cap(n.title)) + ", " + esc(timeText(n)) : "";
+  $("nextBox").innerHTML = n ? "<b>" + esc(t("next")) + "</b>" + esc(cap(entryTitle(n))) + ", " + esc(timeText(n)) : "";
   $("btnTalk").querySelector(".lbl").textContent = t("btnTalk", { persona: personaName() });
   const h = d.getHours();
   document.body.dataset.dp = isNight() || h < 5 || h >= 22 ? "night" : h < 10 ? "morning" : h < 17 ? "day" : "evening";
@@ -279,7 +283,7 @@ function greet() {
   else {
     text = t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "") + ". " + orientationSentence(d) + " " + homeSentence();
     const n = nextEntry();
-    if (n) text += " " + t("next") + ": " + n.title + ", " + timeText(n) + ".";
+    if (n) text += " " + t("next") + ": " + entryTitle(n) + ", " + timeText(n) + ".";
   }
   say(text);
 }
@@ -292,8 +296,9 @@ function wake() {
   lastActivity = Date.now();
   if (sleeping) { sleeping = false; $("sleep").classList.add("hidden"); }
 }
+const setupOpen = () => ["admin", "wizard", "pin"].some(id => !$(id).classList.contains("hidden"));
 function goSleep() {
-  if (sleeping || !$("admin").classList.contains("hidden")) return;
+  if (sleeping || setupOpen()) return;
   sleeping = true;
   closePanel();
   checkinEnd("none");
@@ -416,7 +421,7 @@ function checkinWhat() {
   wake();
   const o = [];
   for (const v of visitTitles()) o.push([t("visitAsk", { title: v }), () => { logEvent("worry", t("visitAsk", { title: v })); say(visitStatus(v)); }]);
-  for (const w of data.worries.slice(0, 6)) o.push([w.question, () => { logEvent("worry", w.question); say(w.answer); }]);
+  for (const w of data.worries.filter(w => w.question && w.answer).slice(0, 6)) o.push([w.question, () => { logEvent("worry", w.question); say(w.answer); }]);
   o.push([t("checkinOther"), openTalk], [t("checkinBack"), () => say(t("allGood")), true]);
   askScreen(t("checkinWhat"), o);
 }
@@ -438,6 +443,7 @@ function closePanel() {
   $("panel").classList.add("hidden");
   $("home").classList.remove("hidden");
   if (recognition) try { recognition.stop(); } catch (e) {}
+  listening = false;
   if (mediaPlaying) { player.pause(); mediaPlaying = false; }
 }
 
@@ -587,7 +593,12 @@ function adminNice(el) {
   // One drop zone for everything
   const dz = document.createElement("label"); dz.className = "dropzone";
   dz.innerHTML = '<b>Fotos, Musik oder Sprachaufnahmen hier ablegen</b><span>oder antippen und auswählen, gern viele auf einmal</span><input type="file" accept="image/*,audio/*" multiple hidden>';
-  const take = async files => { dz.classList.add("busy"); const n = await addMediaFiles([...files]); dz.classList.remove("busy"); toast(n ? n + " hinzugefügt" : "Keine passenden Dateien"); refresh(); };
+  const take = async files => {
+    dz.classList.add("busy");
+    try { const n = await addMediaFiles([...files]); toast(n ? n + " hinzugefügt" : "Keine passenden Dateien"); }
+    catch (e) { toast("Speichern hat nicht geklappt. Ist die App zum Home-Bildschirm hinzugefügt?"); }
+    dz.classList.remove("busy"); refresh();
+  };
   dz.querySelector("input").onchange = ev => { take(ev.target.files); ev.target.value = ""; };
   ["dragenter", "dragover"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove("over"); }));
@@ -625,32 +636,37 @@ function adminNice(el) {
 function openToday() {
   const list = todaysEntries();
   const html = '<p class="answer">' + esc(orientationSentence()) + "</p>" +
-    (list.length ? '<div class="list">' + list.map(e => '<div class="item">' + esc(e.title) + "<small>" + esc(timeText(e)) + "</small></div>").join("") + "</div>"
+    (list.length ? '<div class="list">' + list.map(e => '<div class="item">' + esc(cap(entryTitle(e))) + "<small>" + esc(timeText(e)) + "</small></div>").join("") + "</div>"
       : '<p class="answer">' + esc(t("nothingToday")) + "</p>");
   openPanel(t("today"), html);
   const parts = [orientationSentence()];
   const upcoming = list.filter(e => e.kind !== "hint");
-  if (upcoming.length) parts.push(t("today") + ": " + upcoming.map(e => e.title + " " + timeText(e)).join(". ") + ".");
+  if (upcoming.length) parts.push(t("today") + ": " + upcoming.map(e => entryTitle(e) + " " + timeText(e)).join(". ") + ".");
   else parts.push(t("nothingToday"));
   say(parts.join(" "));
 }
 
 function openFamily() {
-  const html = '<div class="family">' + data.family.map(p =>
+  const people = data.family.filter(p => p.name);
+  if (!people.length) { openPanel(t("btnFamily"), '<p class="answer">' + esc(t("familyEmpty")) + "</p>"); say(t("familyEmpty")); return; }
+  const html = '<p class="answer" id="famAnswer"></p><div class="family">' + people.map(p =>
     '<button class="person" data-id="' + p.id + '">' +
     (p.photo ? '<img alt="" src="' + p.photo + '">' : '<div class="noimg"></div>') +
     '<div class="n">' + esc(p.name) + '</div><div class="r">' + esc(p.relation) + "</div></button>").join("") + "</div>";
   openPanel(t("familyIntro"), html);
   $("panelBody").querySelectorAll(".person").forEach(el => el.onclick = () => {
     const p = data.family.find(x => x.id === el.dataset.id);
-    say(t("isYour", { name: p.name, relation: p.relation }) + (p.note ? ". " + p.note : ""));
+    const text = (p.relation ? t("isYour", { name: p.name, relation: p.relation }) : p.name) + (p.note ? ". " + p.note : "");
+    $("famAnswer").textContent = text;
+    $("panel").scrollTop = 0;
+    say(text);
   });
   say(t("familyIntro"));
 }
 
 function openWorries() {
   const html = '<div class="list">' + visitTitles().map(v => '<button class="item" data-visit="' + esc(v) + '">' + esc(t("visitAsk", { title: v })) + "</button>").join("") +
-    data.worries.map(w => '<button class="item" data-id="' + w.id + '">' + esc(w.question) + "</button>").join("") + "</div>" +
+    data.worries.filter(w => w.question && w.answer).map(w => '<button class="item" data-id="' + w.id + '">' + esc(w.question) + "</button>").join("") + "</div>" +
     '<p class="answer" id="worryAnswer"></p>';
   openPanel(t("worryIntro"), html);
   $("panelBody").querySelectorAll("[data-visit]").forEach(el => el.onclick = () => {
@@ -669,7 +685,8 @@ function openWorries() {
 }
 
 function emergencyContacts() {
-  return data.family.filter(p => p.prio > 0 && p.phone).sort((a, b) => a.prio - b.prio);
+  const marked = data.family.filter(p => p.prio > 0 && p.phone).sort((a, b) => a.prio - b.prio);
+  return marked.length ? marked : data.family.filter(p => p.phone).slice(0, 3); // nobody marked: better someone than no one
 }
 function openHelp() {
   const list = emergencyContacts();
@@ -685,7 +702,7 @@ function openHelp() {
   } else say(t("noContacts"));
 }
 
-let recognition = null, talkHistory = [];
+let recognition = null, talkHistory = [], listening = false;
 function openTalk() {
   talkHistory = [];
   const html = '<div class="talk-row"><input id="talkInput" placeholder="' + esc(t("typeHere")) + '">' +
@@ -698,9 +715,12 @@ function openTalk() {
     recognition = new Rec();
     recognition.lang = locale();
     recognition.interimResults = false;
-    recognition.onresult = ev => { $("talkInput").value = ev.results[0][0].transcript; ask(); };
+    let heard = false;
+    recognition.onresult = ev => { heard = true; $("talkInput").value = ev.results[0][0].transcript; ask(); };
+    recognition.onerror = () => { listening = false; if ($("talkAnswer")) $("talkAnswer").textContent = t("micError"); };
+    recognition.onend = () => { listening = false; if (!heard && $("talkAnswer") && $("talkAnswer").textContent === t("listening")) $("talkAnswer").textContent = t("micError"); };
     $("talkAnswer").textContent = t("listening");
-    recognition.start();
+    try { recognition.start(); listening = true; wake(); } catch (e) { $("talkAnswer").textContent = t("micError"); }
   };
   $("talkSend").onclick = ask;
   $("talkInput").onkeydown = e => { if (e.key === "Enter") ask(); };
@@ -821,7 +841,7 @@ const ADMIN_TABS = [
   ["family", "Familie"], ["schedule", "Tagesplan"], ["worries", "Sorgen"], ["nice", "Schönes"], ["person", "Person"], ["helper", "Helfer & Stimme"],
   ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["log", "Verlauf"], ["ai", "KI"], ["backup", "Sichern & Zurücksetzen"]
 ];
-let adminTab = "family";
+let adminTab = "family", updateReady = false;
 
 function openAdmin() {
   $("admin").classList.remove("hidden");
@@ -839,6 +859,7 @@ function renderAdmin() {
   $("adminTabs").innerHTML = ADMIN_TABS.map(([k, l]) => '<button data-k="' + k + '" class="' + (k === adminTab ? "on" : "") + '">' + l + "</button>").join("");
   $("adminTabs").querySelectorAll("button").forEach(b => b.onclick = () => { adminTab = b.dataset.k; renderAdmin(); });
   const body = $("adminBody");
+  $("updateBar").classList.toggle("hidden", !updateReady);
   const keep = renderAdmin.last === adminTab ? $("admin").scrollTop : 0; // stay where you are, do not jump to the top
   renderAdmin.last = adminTab;
   body.innerHTML = "";
@@ -908,7 +929,7 @@ function adminPerson(el) {
     field("Ort", p.city, v => p.city = v, { hint: "Wird gesagt: „Du bist zu Hause in …“" }),
     field("Adresse", p.address, v => p.address = v, { advanced: true }),
     field("Über die Person (Beruf früher, Hobbys, Lieblingsthemen)", p.about, v => p.about = v, { type: "textarea", hint: "Hilft der KI, persönlich und passend zu antworten." }),
-    field("Admin-PIN", data.pin, v => data.pin = v, { hint: "Bitte die Standard-PIN 1234 ändern. Einstellungen öffnen: Bild oben links 2 Sekunden gedrückt halten." })
+    field("PIN für die Einstellungen", data.pin, v => { if (v.trim().length >= 4) data.pin = v.trim(); else { toast("Die PIN braucht mindestens 4 Ziffern"); setTimeout(renderAdmin, 0); } }, { hint: "Mindestens 4 Ziffern. Die Einstellungen öffnest du über das Zahnrad oben rechts." })
   );
 }
 
@@ -1026,35 +1047,79 @@ function daysField(e) {
   return d;
 }
 
+// One open entry at a time, the rest is a short list: easier to overview and to add to.
+const openEntry = {};
+function entryList(el, tab, items, { addLabel, make, title, sub, badge, form, remove }) {
+  const add = () => buttons([addLabel, () => {
+    const it = make(); items.push(it); openEntry[tab] = it.id; save(); renderAdmin();
+    const c = $("adminBody").querySelector(".fam-open");
+    if (c) { c.scrollIntoView({ block: "center" }); const i = c.querySelector("input:not([type=checkbox]), textarea"); if (i) i.focus(); }
+  }]);
+  el.append(add());
+  for (const it of items) {
+    const open = openEntry[tab] === it.id;
+    const head = document.createElement("button");
+    head.className = "fam-row";
+    head.innerHTML = '<span class="fam-name"><b>' + esc(title(it)) + "</b><small>" + esc(sub(it)) + "</small></span>" +
+      (badge && badge(it) ? '<span class="badge calm">' + esc(badge(it)) + "</span>" : "") + '<span class="fam-edit">' + (open ? "Schließen" : "Bearbeiten") + "</span>";
+    head.onclick = () => { openEntry[tab] = open ? null : it.id; renderAdmin(); };
+    if (!open) { el.append(head); continue; }
+    const c = card(head, ...form(it), buttons(
+      [t("remove"), () => { remove(it); openEntry[tab] = null; save(); renderAdmin(); }, "danger"],
+      ["Fertig", () => { openEntry[tab] = null; renderAdmin(); toast(t("saved")); }]));
+    c.classList.add("fam-open");
+    el.append(c);
+  }
+  if (items.length > 3) el.append(add());
+}
+const KIND_LABEL = { event: "Termin", visit: "Besuch", hint: "Hinweis" };
+function daysText(days) {
+  const d = [...(days || [])].sort();
+  if (d.length === 7) return "jeden Tag";
+  if (d.join() === "0,1,2,3,4") return "Mo bis Fr";
+  return d.map(i => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][i]).join(", ") || "kein Tag gewählt";
+}
 function adminSchedule(el) {
   el.insertAdjacentHTML("beforeend", '<p class="hint">Termine (z. B. Tagespflege, Pflegedienst) und Hinweise (z. B. „Bitte nicht kipplüften, lieber kurz Stoßlüften“). Mit Zeitfenster („bis“) sagt der Helfer nur ungefähr, wann es passiert.</p>');
-  for (const e of data.schedule) {
-    const times = document.createElement("div"); times.className = "grid2";
-    times.append(field("Von", e.from, v => e.from = v, { type: "time" }), field("Bis (optional, Zeitfenster)", e.to, v => e.to = v, { type: "time" }));
-    const rem = document.createElement("div"); rem.className = "grid2";
-    rem.append(field("Erinnern Minuten vorher", e.remindBefore, v => e.remindBefore = v, { type: "number" }),
-      field("Wiederholen alle … Minuten (0 = nein)", e.repeatEvery, v => e.repeatEvery = v, { type: "number" }));
-    el.append(card(
-      field("Art", e.kind, v => e.kind = v, { options: [["event", "Termin"], ["visit", "Besuch"], ["hint", "Hinweis"]] }),
-      field("Titel", e.title, v => e.title = v, { hint: "Bei Besuchen so, wie man es im Satz sagt, z. B. „die AWO“. Dann kann die Person fragen: „Kommt die AWO noch?“" }),
-      daysField(e), times, rem,
-      field("Was der Helfer sagen soll (optional)", e.say, v => e.say = v, { type: "textarea", placeholder: "z. B. Gleich kommt die AWO wegen deiner Tabletten." }),
-      buttons([t("remove"), () => { data.schedule = data.schedule.filter(x => x !== e); save(); renderAdmin(); }, "danger"])
-    ));
-  }
-  el.append(buttons([t("add"), () => { data.schedule.push({ id: uid(), kind: "event", title: "", days: [0, 1, 2, 3, 4], from: "09:00", to: "", remindBefore: 15, repeatEvery: 0, say: "" }); save(); showNewCard(); }]));
+  data.schedule.sort((a, b) => (toMin(a.from) ?? 0) - (toMin(b.from) ?? 0));
+  entryList(el, "schedule", data.schedule, {
+    addLabel: "+ Termin oder Hinweis hinzufügen",
+    make: () => ({ id: uid(), kind: "event", title: "", days: [0, 1, 2, 3, 4, 5, 6], from: "09:00", to: "", remindBefore: 15, repeatEvery: 0, say: "" }),
+    title: e => cap(e.title || e.say || "Neuer Eintrag"),
+    sub: e => daysText(e.days) + ", " + e.from + (e.to ? " bis " + e.to : "") + " Uhr",
+    badge: e => KIND_LABEL[e.kind],
+    remove: e => { data.schedule = data.schedule.filter(x => x !== e); },
+    form: e => {
+      const times = document.createElement("div"); times.className = "grid2";
+      const checkTimes = () => { if (e.to && toMin(e.to) <= toMin(e.from)) setTimeout(() => toast("Achtung: „Bis“ liegt vor „Von“"), 50); };
+      times.append(field("Von", e.from, v => { e.from = v; checkTimes(); }, { type: "time" }), field("Bis (optional, Zeitfenster)", e.to, v => { e.to = v; checkTimes(); }, { type: "time" }));
+      const rem = document.createElement("div"); rem.className = "grid2";
+      rem.append(field("Erinnern Minuten vorher", e.remindBefore, v => e.remindBefore = v, { type: "number" }),
+        field("Wiederholen alle … Minuten (0 = nein)", e.repeatEvery, v => e.repeatEvery = v, { type: "number" }));
+      return [
+        field("Art", e.kind, v => e.kind = v, { options: [["event", "Termin"], ["visit", "Besuch (jemand kommt ins Haus)"], ["hint", "Hinweis (nur Erinnerung)"]] }),
+        field("Titel", e.title, v => e.title = v, { placeholder: "z. B. die Tagespflege", hint: "Bei Besuchen so, wie man es im Satz sagt, z. B. „die AWO“. Dann kann die Person fragen: „Kommt die AWO noch?“" }),
+        daysField(e), times, rem,
+        field("Was der Helfer sagen soll (optional)", e.say, v => e.say = v, { type: "textarea", placeholder: "z. B. Gleich kommt die AWO wegen deiner Tabletten." })
+      ];
+    }
+  });
 }
 
 function adminWorries(el) {
   el.insertAdjacentHTML("beforeend", '<p class="hint">Sorgen oder Fragen, die immer wieder kommen, und die ruhige Antwort, die immer gleich klingen soll.</p>');
-  for (const w of data.worries) {
-    el.append(card(
+  entryList(el, "worries", data.worries, {
+    addLabel: "+ Sorge hinzufügen",
+    make: () => ({ id: uid(), question: "", answer: "" }),
+    title: w => w.question || "Neue Sorge",
+    sub: w => w.answer || "Noch keine Antwort hinterlegt",
+    remove: w => { data.worries = data.worries.filter(x => x !== w); },
+    form: w => [
       field("Sorge / Frage", w.question, v => w.question = v, { placeholder: "Der Boden ist voller Staub" }),
       field("Antwort", w.answer, v => w.answer = v, { type: "textarea", placeholder: "Der Boden ist sauber. Er ist weiß lasiert, deshalb sieht er so hell aus." }),
-      buttons(["Probe hören", () => { speechReady = true; speak(w.answer); }], [t("remove"), () => { data.worries = data.worries.filter(x => x !== w); save(); renderAdmin(); }, "danger"])
-    ));
-  }
-  el.append(buttons([t("add"), () => { data.worries.push({ id: uid(), question: "", answer: "" }); save(); showNewCard(); }]));
+      buttons(["Antwort zur Probe hören", () => { speechReady = true; speak(w.answer); }])
+    ]
+  });
 }
 
 function adminBehaviour(el) {
@@ -1082,7 +1147,7 @@ function adminLog(el) {
   const week = data.log.filter(e => e.ts > Date.now() - 7 * 86400000);
   const n = type => week.filter(e => e.type === type).length;
   const asked = n("checkin-ok") + n("checkin-something") + n("checkin-none");
-  let html = '<p class="hint">Hier steht, wie die Nachfragen beantwortet wurden und was die Person beschäftigt. Der Verlauf bleibt nur auf diesem Gerät.</p>' +
+  let html = '<p class="hint">Hier steht, wie die Nachfragen beantwortet wurden und was die Person beschäftigt. Der Verlauf liegt nur auf diesem Gerät und in der Sicherungsdatei.</p>' +
     "<h3>Letzte 7 Tage</h3><p>" + asked + " Nachfragen: " + n("checkin-ok") + " mal alles gut, " + n("checkin-something") + " mal beschäftigt sie etwas, " + n("checkin-none") + " mal keine Antwort.</p>";
   const counts = {};
   week.filter(e => e.type === "worry").forEach(e => counts[e.text] = (counts[e.text] || 0) + 1);
@@ -1096,7 +1161,7 @@ function adminLog(el) {
       const row = document.createElement("div"); row.className = "card";
       row.innerHTML = "<p>" + esc(logTime(e.ts)) + ": „" + esc(e.text) + "“</p>";
       row.appendChild(buttons(["Als Sorge mit fester Antwort anlegen", () => {
-        data.worries.push({ id: uid(), question: e.text, answer: "" }); save(); adminTab = "worries"; renderAdmin();
+        const w = { id: uid(), question: e.text, answer: "" }; data.worries.push(w); openEntry.worries = w.id; save(); adminTab = "worries"; renderAdmin();
       }]));
       el.appendChild(row);
     }
@@ -1199,7 +1264,9 @@ function setupGuide(el, results) {
       rec = new Rec(); rec.lang = locale(); rec.continuous = true; rec.interimResults = false;
       rec.onresult = ev => { for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) ta.value += (ta.value ? " " : "") + ev.results[i][0].transcript.trim(); ta.oninput(); };
       rec.onend = () => { if (rec) try { rec.start(); } catch (e) {} };
-      rec.start(); this.textContent = "■ Zuhören beenden";
+      rec.onerror = ev => { if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { rec = null; this.textContent = "🎤 Zuhören"; toast("Mikrofon nicht erlaubt. Bitte tippen oder mit der Tastatur diktieren."); } };
+      try { rec.start(); } catch (e) { rec = null; toast("Zuhören geht auf diesem Gerät nicht. Bitte tippen oder diktieren."); return; }
+      this.textContent = "■ Zuhören beenden";
     }]);
     row.push(["Frage vorlesen", () => speak(q)]);
     if (setupStep > 0) row.push(["Zurück", () => go(-1)]);
@@ -1294,7 +1361,7 @@ function adminBackup(el) {
 
   el.insertAdjacentHTML("beforeend", '<h3>Zurücksetzen</h3>');
   el.append(
-    field("PIN ändern", "", v => { if (v.trim().length >= 4) data.pin = v.trim(); else toast("Bitte mindestens 4 Ziffern"); }, { type: "password", placeholder: "Neue PIN" }),
+    field("PIN ändern", "", v => { if (v.trim().length >= 4) data.pin = v.trim(); else setTimeout(() => toast("Nicht geändert: bitte mindestens 4 Ziffern"), 50); }, { type: "password", placeholder: "Neue PIN" }),
     buttons(
       ["Ersteinrichtung neu starten", () => {
         $("admin").classList.add("hidden"); $("home").classList.remove("hidden"); openWizard();
@@ -1400,7 +1467,7 @@ function openWizard() {
         addFam(); renderFam(); toast("Hinzugefügt"); $("wzFName").focus();
       }; }),
     () => step("Wähle eine PIN für die Einstellungen", '<input id="wzPin" inputmode="numeric" maxlength="8" placeholder="4 Ziffern">' +
-      '<p class="wz-small">Mit der PIN kommen nur Angehörige in die Einstellungen: Bild oben links 2 Sekunden gedrückt halten.</p>',
+      '<p class="wz-small">Mit der PIN kommen nur Angehörige in die Einstellungen. Sie öffnen sich über das Zahnrad oben rechts.</p>',
       () => { draft.pin = $("wzPin").value.trim(); return draft.pin.length >= 4 || (rerun && !draft.pin); },
       () => { if (rerun) $("wzPin").placeholder = "Leer lassen = bisherige PIN behalten"; }),
     () => step("Fertig!", '<p class="wz-small">Termine, Besuche, Sorgen und eine natürliche Stimme kannst du jederzeit in den Einstellungen ergänzen. Am einfachsten: „Im Gespräch einrichten“.</p>',
@@ -1453,8 +1520,9 @@ setInterval(() => {
   checkReminders();
   checkinTick();
   if (data.drive.folderUrl && navigator.onLine && Date.now() - (data.drive.lastSync || 0) > 3 * 3600000 && $("admin").classList.contains("hidden")) { data.drive.lastSync = Date.now(); syncDrive(); }
-  if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000 && $("admin").classList.contains("hidden")) goSleep();
-}, 15000);
+  if (mediaPlaying || listening) lastActivity = Date.now(); // do not dim while music plays or someone is speaking
+  if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000) goSleep();
+}, 5000);
 
 (async () => {
   await loadPack(data.lang);
@@ -1468,6 +1536,11 @@ setInterval(() => {
     $("bubble").textContent = t("tapForVoice");
     keepScreenOn(); startCamera();
   }
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register("sw.js").then(reg => setInterval(() => reg.update().catch(() => {}), 3600000)).catch(() => {});
+    // A new version arrived while the app was open: offer it in the settings (a silent reload would mute the voice until the next touch).
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) { updateReady = true; if (!$("admin").classList.contains("hidden")) renderAdmin(); } });
+  }
   if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = () => {};
 })();
