@@ -88,6 +88,17 @@
     <button id="pinCancel" data-t="close"></button>
   </div>
   <p class="err" id="pinErr"></p>
+  <button id="pinForgot" class="linkbtn">PIN vergessen?</button>
+  <div id="pinReset" class="hidden pin-reset">
+    <p>Zum Zurücksetzen den Knopf <b>5 Sekunden</b> gedrückt halten. Deine Einstellungen bleiben erhalten.</p>
+    <button id="pinHold">Gedrückt halten</button>
+    <div class="holdbar"><span id="holdFill"></span></div>
+  </div>
+  <div id="pinNew" class="hidden pin-reset">
+    <p>Neue PIN festlegen (mindestens 4 Ziffern)</p>
+    <input id="pinNewInput" type="password" inputmode="numeric" autocomplete="off">
+    <button id="pinNewOk">Speichern</button>
+  </div>
 </div>
 
 <video id="cam" playsinline muted hidden></video>

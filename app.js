@@ -514,6 +514,7 @@ async function answerQuestion(q) {
 
 function askPin() {
   $("pinInput").value = ""; $("pinErr").textContent = "";
+  $("pinReset").classList.add("hidden"); $("pinNew").classList.add("hidden"); $("pinForgot").classList.remove("hidden");
   $("pin").classList.remove("hidden");
   setTimeout(() => $("pinInput").focus(), 50);
 }
@@ -522,6 +523,26 @@ $("pinOk").onclick = () => {
   else $("pinErr").textContent = t("wrongPin");
 };
 $("pinCancel").onclick = () => $("pin").classList.add("hidden");
+
+// Forgotten PIN: hold a button for 5 seconds (hard to do by accident), then choose a new PIN.
+$("pinForgot").onclick = () => { $("pinForgot").classList.add("hidden"); $("pinReset").classList.remove("hidden"); };
+(() => {
+  let start = 0, timer = 0;
+  const fill = $("holdFill"), btn = $("pinHold");
+  const stop = () => { clearInterval(timer); fill.style.width = "0"; };
+  const tick = () => {
+    const p = Math.min(1, (Date.now() - start) / 5000);
+    fill.style.width = (p * 100) + "%";
+    if (p >= 1) { stop(); $("pinReset").classList.add("hidden"); $("pinNew").classList.remove("hidden"); $("pinNewInput").value = ""; $("pinNewInput").focus(); }
+  };
+  btn.addEventListener("pointerdown", e => { e.preventDefault(); start = Date.now(); clearInterval(timer); timer = setInterval(tick, 50); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => btn.addEventListener(ev, stop));
+})();
+$("pinNewOk").onclick = () => {
+  const v = $("pinNewInput").value.trim();
+  if (v.length < 4) { $("pinErr").textContent = "Bitte mindestens 4 Ziffern"; return; }
+  data.pin = v; save(); $("pin").classList.add("hidden"); toast("Neue PIN gespeichert"); openAdmin();
+};
 $("pinInput").onkeydown = e => { if (e.key === "Enter") $("pinOk").click(); };
 
 // Long-press the avatar (1.5 s) to open settings
@@ -536,7 +557,7 @@ $("pinInput").onkeydown = e => { if (e.key === "Enter") $("pinOk").click(); };
 
 const ADMIN_TABS = [
   ["family", "Familie"], ["schedule", "Tagesplan"], ["worries", "Sorgen"], ["person", "Person"], ["helper", "Helfer & Stimme"],
-  ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["ai", "KI"], ["backup", "Sichern"]
+  ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["ai", "KI"], ["backup", "Sichern & Zurücksetzen"]
 ];
 let adminTab = "family";
 
@@ -590,7 +611,7 @@ function field(label, value, onChange, opts = {}) {
 }
 function buttons(...list) {
   const d = document.createElement("div"); d.className = "btns";
-  for (const [label, fn, cls] of list) { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; d.appendChild(b); }
+  for (const [label, fn, cls] of list) { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn.bind(b); d.appendChild(b); }
   return d;
 }
 function card(...children) { const c = document.createElement("div"); c.className = "card"; children.forEach(ch => c.appendChild(ch)); return c; }
@@ -842,7 +863,30 @@ function adminBackup(el) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     a.download = "nora-aron-sicherung-" + todayKey() + ".json"; a.click();
-  }]), imp, buttons(["Alles zurücksetzen", () => { if (prompt("Zum Zurücksetzen LÖSCHEN eintippen") === "LÖSCHEN") { localStorage.removeItem(STORE_KEY); location.reload(); } }, "danger"]));
+  }]), imp);
+
+  el.insertAdjacentHTML("beforeend", '<h3>Zurücksetzen</h3>');
+  el.append(
+    field("PIN ändern", "", v => { if (v.trim().length >= 4) data.pin = v.trim(); else toast("Bitte mindestens 4 Ziffern"); }, { type: "password", placeholder: "Neue PIN" }),
+    buttons(
+      ["Ersteinrichtung neu starten", () => {
+        $("admin").classList.add("hidden"); $("home").classList.remove("hidden"); openWizard();
+      }],
+      ["Gespeicherte Sätze der Stimme löschen", async () => { await ttsDb.clear(); toast("Gelöscht"); }]
+    ),
+    (() => {
+      const b = buttons(["Alles löschen und neu beginnen", function () {
+        if (!this.classList.contains("confirm")) {
+          this.classList.add("confirm"); this.textContent = "Wirklich alles löschen? Zum Bestätigen nochmal tippen";
+          setTimeout(() => { this.classList.remove("confirm"); this.textContent = "Alles löschen und neu beginnen"; }, 6000);
+          return;
+        }
+        localStorage.removeItem(STORE_KEY); ttsDb.clear(); sessionStorage.clear(); location.reload();
+      }, "danger"]);
+      return b;
+    })()
+  );
+  el.insertAdjacentHTML("beforeend", '<p class="hint">„Ersteinrichtung neu starten“ behält Familie, Tagesplan und Sorgen. „Alles löschen“ entfernt alles von diesem Gerät. Vorher am besten eine Sicherung herunterladen.</p>');
 }
 
 /* ---------- Utils ---------- */
