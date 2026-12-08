@@ -839,6 +839,8 @@ function renderAdmin() {
   $("adminTabs").innerHTML = ADMIN_TABS.map(([k, l]) => '<button data-k="' + k + '" class="' + (k === adminTab ? "on" : "") + '">' + l + "</button>").join("");
   $("adminTabs").querySelectorAll("button").forEach(b => b.onclick = () => { adminTab = b.dataset.k; renderAdmin(); });
   const body = $("adminBody");
+  const keep = renderAdmin.last === adminTab ? $("admin").scrollTop : 0; // stay where you are, do not jump to the top
+  renderAdmin.last = adminTab;
   body.innerHTML = "";
   ({ person: adminPerson, helper: adminHelper, family: adminFamily, schedule: adminSchedule, worries: adminWorries,
      nice: adminNice, behaviour: adminBehaviour, log: adminLog, ai: adminAi, interview: adminInterview, backup: adminBackup })[adminTab](body);
@@ -850,6 +852,16 @@ function renderAdmin() {
     adv.forEach(a => d.appendChild(a));
     body.appendChild(d);
   }
+  $("admin").scrollTop = keep;
+}
+// After "add": show the new entry and put the cursor in it.
+function showNewCard() {
+  renderAdmin();
+  const cards = $("adminBody").querySelectorAll(".card");
+  const c = cards[cards.length - 1];
+  if (!c) return;
+  c.scrollIntoView({ block: "center" });
+  const i = c.querySelector("input, textarea"); if (i) i.focus();
 }
 
 function field(label, value, onChange, opts = {}) {
@@ -957,23 +969,47 @@ function adminHelper(el) {
   el.append(lp);
 }
 
+let famOpen = null;
 function adminFamily(el) {
+  const addBtn = () => buttons(["+ Person hinzufügen", () => {
+    const p = { id: uid(), name: "", relation: "", note: "", phone: "", prio: 0, photo: "" };
+    data.family.push(p); famOpen = p.id; save(); renderAdmin();
+    const c = $("adminBody").querySelector(".fam-open");
+    if (c) { c.scrollIntoView({ block: "center" }); c.querySelector("input").focus(); }
+  }]);
+  el.insertAdjacentHTML("beforeend", '<p class="hint">' + (data.family.length ? data.family.length + (data.family.length === 1 ? " Person" : " Personen") + " hinterlegt. Zum Ändern eine Person antippen." : "Noch niemand hinterlegt.") + "</p>");
+  el.append(addBtn());
   for (const p of data.family) {
+    const open = famOpen === p.id;
+    const head = document.createElement("button");
+    head.className = "fam-row";
+    head.innerHTML = (p.photo ? '<img class="thumb" src="' + p.photo + '">' : '<span class="thumb"></span>') +
+      '<span class="fam-name"><b>' + esc(p.name || "Neue Person") + "</b><small>" + esc([p.relation, p.phone].filter(Boolean).join(" · ") || "Noch keine Angaben") + "</small></span>" +
+      (p.prio ? '<span class="badge">Notfall ' + p.prio + "</span>" : "") + '<span class="fam-edit">' + (open ? "Schließen" : "Bearbeiten") + "</span>";
+    head.onclick = () => { famOpen = open ? null : p.id; renderAdmin(); };
+    if (!open) { el.append(head); continue; }
     const img = document.createElement("div");
-    img.innerHTML = (p.photo ? '<img class="thumb" src="' + p.photo + '">' : "") + '<label>Foto</label><input type="file" accept="image/*">';
-    img.querySelector("input").onchange = async ev => { p.photo = await resizeImage(ev.target.files[0], 480); save(); renderAdmin(); };
+    img.innerHTML = "<label>Foto</label>" + (p.photo ? '<img class="thumb" src="' + p.photo + '">' : "") + '<input type="file" accept="image/*">';
+    img.querySelector("input").onchange = async ev => {
+      try { p.photo = await resizeImage(ev.target.files[0], 480); save(); renderAdmin(); } catch (e) { toast("Das Foto konnte nicht gelesen werden"); }
+    };
     if (p.photo) img.append(buttons(["Foto entfernen", () => { p.photo = ""; save(); renderAdmin(); }]));
-    el.append(card(
-      field("Name", p.name, v => p.name = v),
-      field("Beziehung (z. B. dein Sohn, deine Enkelin)", p.relation, v => p.relation = v),
-      field("Notiz (z. B. wohnt in Köln, kommt sonntags)", p.note, v => p.note = v),
+    const rerender = fn => v => { fn(v); setTimeout(() => { if (famOpen === p.id && !$("adminBody").contains(document.activeElement)) renderAdmin(); }, 0); };
+    const c = card(
+      head,
+      field("Name", p.name, v => p.name = v, { placeholder: "z. B. Anna" }),
+      field("Wer ist das für sie?", p.relation, v => p.relation = v, { placeholder: "z. B. deine Tochter, dein Enkel, deine Nachbarin" }),
       field("Telefonnummer", p.phone, v => p.phone = v, { type: "tel" }),
-      field("Notfallkontakt", String(p.prio || 0), v => p.prio = Number(v), { options: [["0", "Nein"], ["1", "Ja, zuerst anrufen (1)"], ["2", "Ja, als Zweites (2)"], ["3", "Ja, als Drittes (3)"]] }),
+      field("Notfallkontakt", String(p.prio || 0), rerender(v => p.prio = Number(v)), { options: [["0", "Nein"], ["1", "Ja, zuerst anrufen (1)"], ["2", "Ja, als Zweites (2)"], ["3", "Ja, als Drittes (3)"]] }),
+      field("Notiz", p.note, v => p.note = v, { placeholder: "z. B. wohnt in Köln, kommt sonntags" }),
       img,
-      buttons([t("remove"), () => { data.family = data.family.filter(x => x !== p); save(); renderAdmin(); }, "danger"])
-    ));
+      buttons([t("remove"), () => { data.family = data.family.filter(x => x !== p); famOpen = null; save(); renderAdmin(); }, "danger"],
+        ["Fertig", () => { famOpen = null; renderAdmin(); toast(t("saved")); }])
+    );
+    c.classList.add("fam-open");
+    el.append(c);
   }
-  el.append(buttons([t("add"), () => { data.family.push({ id: uid(), name: "", relation: "", note: "", photo: "" }); save(); renderAdmin(); }]));
+  if (data.family.length > 3) el.append(addBtn());
 }
 
 function daysField(e) {
@@ -1006,7 +1042,7 @@ function adminSchedule(el) {
       buttons([t("remove"), () => { data.schedule = data.schedule.filter(x => x !== e); save(); renderAdmin(); }, "danger"])
     ));
   }
-  el.append(buttons([t("add"), () => { data.schedule.push({ id: uid(), kind: "event", title: "", days: [0, 1, 2, 3, 4], from: "09:00", to: "", remindBefore: 15, repeatEvery: 0, say: "" }); save(); renderAdmin(); }]));
+  el.append(buttons([t("add"), () => { data.schedule.push({ id: uid(), kind: "event", title: "", days: [0, 1, 2, 3, 4], from: "09:00", to: "", remindBefore: 15, repeatEvery: 0, say: "" }); save(); showNewCard(); }]));
 }
 
 function adminWorries(el) {
@@ -1018,7 +1054,7 @@ function adminWorries(el) {
       buttons(["Probe hören", () => { speechReady = true; speak(w.answer); }], [t("remove"), () => { data.worries = data.worries.filter(x => x !== w); save(); renderAdmin(); }, "danger"])
     ));
   }
-  el.append(buttons([t("add"), () => { data.worries.push({ id: uid(), question: "", answer: "" }); save(); renderAdmin(); }]));
+  el.append(buttons([t("add"), () => { data.worries.push({ id: uid(), question: "", answer: "" }); save(); showNewCard(); }]));
 }
 
 function adminBehaviour(el) {
@@ -1356,9 +1392,13 @@ function openWizard() {
       '<div id="wzFam"></div><div class="grid2"><input id="wzFName" placeholder="Name, z. B. Jobby"><input id="wzFRel" placeholder="z. B. dein Schwiegersohn"></div>' +
       '<input id="wzFPhone" type="tel" placeholder="Telefonnummer (optional)">' +
       '<label class="wz-check"><input id="wzFSos" type="checkbox"> Notfallkontakt (wird in dieser Reihenfolge angezeigt)</label>' +
-      '<label class="wz-photo">Foto (optional)<input id="wzFPhoto" type="file" accept="image/*"></label><button id="wzFAdd">+ Person hinzufügen</button>',
+      '<label class="wz-photo">Foto (optional)<input id="wzFPhoto" type="file" accept="image/*"></label><button id="wzFAdd" class="accent">+ Diese Person hinzufügen</button><p class="wz-small">Danach kannst du gleich die nächste Person eintragen. Weitere gehen auch später in den Einstellungen.</p>',
       () => { addFam(); return true; },
-      () => { renderFam(); $("wzFAdd").onclick = () => { addFam(); renderFam(); }; }),
+      () => { renderFam(); $("wzFAdd").onclick = async () => {
+        if (!$("wzFName").value.trim()) { toast("Bitte zuerst einen Namen eintragen"); $("wzFName").focus(); return; }
+        if (photoBusy) await photoBusy;
+        addFam(); renderFam(); toast("Hinzugefügt"); $("wzFName").focus();
+      }; }),
     () => step("Wähle eine PIN für die Einstellungen", '<input id="wzPin" inputmode="numeric" maxlength="8" placeholder="4 Ziffern">' +
       '<p class="wz-small">Mit der PIN kommen nur Angehörige in die Einstellungen: Bild oben links 2 Sekunden gedrückt halten.</p>',
       () => { draft.pin = $("wzPin").value.trim(); return draft.pin.length >= 4 || (rerun && !draft.pin); },
@@ -1367,7 +1407,7 @@ function openWizard() {
       () => { finish(false); return false; }, null, false, "Los geht’s")
   ];
   let i = 0;
-  let pendingPhoto = null;
+  let pendingPhoto = null, photoBusy = null;
   function addFam() {
     const name = $("wzFName") && $("wzFName").value.trim();
     if (!name) return;
@@ -1377,8 +1417,10 @@ function openWizard() {
     pendingPhoto = null; ["wzFName", "wzFRel", "wzFPhone", "wzFPhoto"].forEach(id => $(id).value = ""); $("wzFSos").checked = false;
   }
   function renderFam() {
-    $("wzFam").innerHTML = [...data.family, ...draft.family].map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + (f.prio ? " – Notfallkontakt " + f.prio : "") + "</div>").join("");
-    $("wzFPhoto").onchange = async ev => { pendingPhoto = await resizeImage(ev.target.files[0], 480).catch(() => null); };
+    $("wzFam").innerHTML = [...data.family, ...draft.family].map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + "<span>" + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + (f.prio ? " – Notfallkontakt " + f.prio : "") + "</span>" +
+      (draft.family.includes(f) ? '<button data-del="' + f.id + '">Entfernen</button>' : "") + "</div>").join("");
+    $("wzFam").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { draft.family = draft.family.filter(f => f.id !== b.dataset.del); renderFam(); });
+    $("wzFPhoto").onchange = ev => { photoBusy = resizeImage(ev.target.files[0], 480).then(p => { pendingPhoto = p; }).catch(() => { pendingPhoto = null; toast("Das Foto konnte nicht gelesen werden"); }); };
   }
   function step(title, html, ok, after, noNext, nextLabel) {
     w.innerHTML = '<div class="wz-box"><p class="wz-count">' + (i + 1) + " / " + steps.length + '</p><h2>' + esc(title) + "</h2>" + html +

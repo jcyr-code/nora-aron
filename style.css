@@ -276,3 +276,14 @@ button.item { text-align: left; width: 100%; }
 .wz-box { background: #fff; padding: 34px; border-radius: 30px; box-shadow: var(--shadow); }
 .wz-box h2 { font-weight: 900; }
 .pin { background: rgba(15, 22, 30, .72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+
+/* Family list in settings */
+.admin button.fam-row { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 10px 14px; margin: 10px 0; border-radius: 16px; background: #faf7f2; box-shadow: none; font-size: 1rem; }
+.admin .fam-open button.fam-row { background: transparent; padding: 0 0 10px; margin: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.fam-row .thumb { flex: none; display: block; }
+.fam-name { flex: 1; min-width: 0; } .fam-name b { display: block; font-size: 1.1rem; } .fam-name small { color: var(--soft); font-weight: 600; }
+.badge { background: #fde2dd; color: #a2291d; border-radius: 999px; padding: 4px 10px; font-size: .8rem; font-weight: 800; white-space: nowrap; }
+.fam-edit { color: var(--accent); font-weight: 800; }
+.admin .fam-open { background: #fff; box-shadow: 0 0 0 2px var(--accent) inset; }
+.wz-fam { background: #faf7f2; border-radius: 14px; padding: 8px 12px; margin-bottom: 6px; font-weight: 700; }
+.wz-fam span { flex: 1; } .wz-fam button { font-size: .9rem; padding: .4rem .8rem; box-shadow: none; color: var(--warn); background: transparent; }
