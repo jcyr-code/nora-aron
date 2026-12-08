@@ -32,6 +32,7 @@ const DEFAULT_DATA = {
   },
   ai: { provider: "", model: "", apiKey: "", baseUrl: "" },
   tts: { provider: "device", apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
+  drive: { folderUrl: "", apiKey: "", lastSync: 0, lastResult: "" },
   customPacks: {}
 };
 
@@ -451,6 +452,22 @@ async function addMediaFiles(files) {
   return n;
 }
 
+function driveKey() { return data.drive.apiKey || (data.tts.provider === "google" ? data.tts.apiKey : ""); }
+let driveBusy = false;
+async function syncDrive(report) {
+  if (driveBusy || !data.drive.folderUrl) return;
+  driveBusy = true;
+  const say = m => { data.drive.lastResult = m; if (report) report(m); };
+  try {
+    say("Gleiche ab …");
+    const r = await driveSync(data.drive.folderUrl, driveKey(), blob => resizeImage(blob, 1400), (i, n) => { if (report) report("Lade " + i + " von " + n + " …"); });
+    data.drive.lastSync = Date.now();
+    say("Abgeglichen am " + new Date().toLocaleString(locale()) + ": " + r.total + " Dateien im Ordner, " + r.added + " neu, " + r.removed + " entfernt" + (r.failed ? ", " + r.failed + " fehlgeschlagen" : "") + ".");
+  } catch (e) { say("Fehler: " + e.message); }
+  save();
+  driveBusy = false;
+}
+
 function adminNice(el) {
   el.insertAdjacentHTML("beforeend", '<p class="hint">Sprachnachrichten der Familie, Fotos von früher, Lieblingsmusik und Links. Eine vertraute Stimme beruhigt oft mehr als alles andere. Diese Inhalte liegen nur auf diesem Gerät und sind nicht in der Sicherungsdatei.</p>');
   const lists = document.createElement("div");
@@ -523,7 +540,20 @@ function adminNice(el) {
     lk.querySelector("#niceLinkTitle").value = ""; lk.querySelector("#niceLinkUrl").value = ""; toast(t("saved")); refresh();
   }]));
 
-  el.append(dz, m, lk, lists);
+  // Google Drive folder
+  const dr = document.createElement("div"); dr.className = "card";
+  dr.innerHTML = '<h3>Google-Drive-Ordner verbinden</h3><p class="hint">Die Familie legt Fotos und Musik in einen gemeinsamen Drive-Ordner, das Tablet holt sie sich von selbst (beim Start und alle paar Stunden). Was im Ordner gelöscht wird, verschwindet auch hier. ' +
+    'Der Ordner muss freigegeben sein für „Jeder, der über den Link verfügt“ (Betrachter). Die Beschreibung einer Datei in Drive wird als Bildtext vorgelesen.</p>';
+  const drStatus = document.createElement("p"); drStatus.className = "hint"; drStatus.textContent = data.drive.lastResult || "";
+  dr.append(
+    field("Link zum Ordner", data.drive.folderUrl, v => data.drive.folderUrl = v.trim(), { type: "url", placeholder: "https://drive.google.com/drive/folders/…" }),
+    field("Google API-Schlüssel", data.drive.apiKey, v => data.drive.apiKey = v.trim(), { type: "password", placeholder: data.tts.provider === "google" && data.tts.apiKey ? "Leer lassen = Schlüssel der Stimme verwenden" : "",
+      hint: "Derselbe Schlüssel wie für die Google-Stimme funktioniert, wenn im Google-Projekt zusätzlich die „Google Drive API“ aktiviert und beim Schlüssel erlaubt ist." }),
+    buttons(["Jetzt abgleichen", async () => { await syncDrive(msg => drStatus.textContent = msg); refresh(); }]),
+    drStatus
+  );
+
+  el.append(dz, dr, m, lk, lists);
   refresh();
 }
 
@@ -1190,6 +1220,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 setInterval(() => {
   renderHome();
   checkReminders();
+  if (data.drive.folderUrl && navigator.onLine && Date.now() - (data.drive.lastSync || 0) > 3 * 3600000 && $("admin").classList.contains("hidden")) { data.drive.lastSync = Date.now(); syncDrive(); }
   if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000 && $("admin").classList.contains("hidden")) goSleep();
 }, 15000);
 
