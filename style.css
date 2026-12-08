@@ -160,3 +160,65 @@ a.linkitem { color: var(--ink); text-decoration: none; display: flex; }
 
 .bubble { flex: 1; }
 .gear { flex: none; box-shadow: none; padding: 0; line-height: 1; display: grid; place-items: center; min-height: 0; width: 48px; height: 48px; border: 0; border-radius: 50%; background: transparent; color: #b9b0a3; font-size: 1.7rem; align-self: flex-start; cursor: pointer; }
+
+/* ---------- Look & feel v2: softer, warmer, clearer ---------- */
+:root { --shadow: 0 1px 2px rgba(60, 45, 25, .06), 0 6px 18px rgba(60, 45, 25, .08); --accent-soft: #e4f0ec; }
+html, body { background: linear-gradient(180deg, #faf6ef 0%, #f3ebdf 100%) fixed; }
+button { box-shadow: var(--shadow); border: 1px solid var(--line); transition: transform .08s ease, background .15s ease; }
+button.accent { box-shadow: 0 6px 18px rgba(47, 111, 98, .28); border-color: transparent; }
+.bubble, .next, .item, .person, .contact { box-shadow: var(--shadow); border: 1px solid var(--line); }
+.bubble { position: relative; border-radius: 22px 22px 22px 6px; }
+.avatar { box-shadow: 0 0 0 4px #fff, var(--shadow); }
+.clock { padding: 6px 0 2px; }
+.weekday { letter-spacing: -.01em; }
+.time { font-variant-numeric: tabular-nums; font-weight: 200; letter-spacing: -.02em; color: var(--accent); }
+.greeting { font-weight: 600; }
+.next { border-left: 8px solid var(--accent); }
+.next b { color: var(--accent); font-weight: 700; }
+
+/* Home buttons with a picture each: easier to recognise than text alone */
+.actions button.big { display: flex; align-items: center; justify-content: flex-start; gap: 18px; text-align: left; padding: 1rem 1.4rem; font-weight: 600; }
+.actions button.big::before { flex: none; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-size: 2rem; background: var(--accent-soft); font-weight: 400; }
+#btnToday::before { content: "📅"; }
+#btnFamily::before { content: "👪"; }
+#btnWorry::before { content: "💭"; }
+#btnTalk::before { content: "💬"; background: rgba(255, 255, 255, .2); }
+#btnNice::before { content: "🎵"; }
+#btnHelp::before { content: "📞"; background: #f6d3ca; }
+button.big.help { justify-content: center; border-color: #e8b9ad; box-shadow: var(--shadow); }
+
+.panel h2 { padding-bottom: 12px; border-bottom: 3px solid var(--accent-soft); }
+.ask, .start { background: linear-gradient(180deg, rgba(250, 246, 239, .98), rgba(243, 235, 223, .98)); }
+.ask-q { font-weight: 600; }
+.sleep { background: radial-gradient(circle at 50% 40%, #16130f, #000); }
+.toast { box-shadow: var(--shadow); }
+
+/* Settings: calm page with white cards */
+.admin { background: #f7f3ec; }
+.admin > * { width: 100%; max-width: 880px; align-self: center; }
+.admin-head h2 { font-size: 1.6rem; }
+.tabs { background: #fff; padding: 10px; border-radius: 18px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.tabs button { box-shadow: none; border-color: transparent; background: transparent; }
+.tabs button.on { box-shadow: 0 3px 10px rgba(47, 111, 98, .3); }
+#adminBody { background: #fff; border-radius: 18px; padding: 8px 22px 22px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.admin h3 { margin: 22px 0 6px; font-size: 1.1rem; }
+.admin input:focus, .admin select:focus, .admin textarea:focus, .wz-box input:focus { outline: 3px solid var(--accent-soft); border-color: var(--accent); }
+.admin .card { background: #fcfaf6; }
+.admin button { box-shadow: none; }
+.admin .btns button:last-child:not(.danger) { background: var(--accent); color: #fff; border-color: transparent; }
+.admin .check { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; margin-top: 16px; }
+.admin .check input { grid-column: 1; grid-row: 1; width: 26px; height: 26px; accent-color: var(--accent); }
+.admin .check label { grid-column: 2; grid-row: 1; margin: 0; }
+.admin .check .hint { grid-column: 2; }
+.wz-box { background: #fff; padding: 32px; border-radius: 26px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.pin { background: rgba(30, 25, 18, .72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+/* Landscape tablet: everything on one screen without scrolling */
+@media (min-width: 1000px) {
+  .actions { grid-template-columns: 1fr 1fr 1fr; }
+  button.big.help { grid-column: auto; justify-content: flex-start; }
+  .actions button.big { font-size: 1.3rem; }
+}
+@media (min-width: 1000px) and (max-height: 860px) {
+  .screen { gap: 14px; }
+  .weekday { font-size: 3rem; } .date { font-size: 1.9rem; } .time { font-size: 4.6rem; }
+}

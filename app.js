@@ -861,6 +861,7 @@ function field(label, value, onChange, opts = {}) {
   wrap.appendChild(input);
   if (opts.hint) wrap.insertAdjacentHTML("beforeend", '<p class="hint">' + esc(opts.hint) + "</p>");
   if (opts.advanced) wrap.dataset.adv = "1";
+  if (opts.type === "checkbox") wrap.className = "check";
   return wrap;
 }
 function buttons(...list) {
