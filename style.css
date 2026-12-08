@@ -141,3 +141,19 @@ button.big.help { grid-column: 1 / -1; background: #fbe9e4; box-shadow: 0 0 0 2p
 .holdbar span { display: block; height: 100%; width: 0; background: #fff; }
 .admin .confirm { background: #fbe9e4; color: #8a2f22; }
 .pin .task { font-size: 2rem; font-weight: 700; margin: 0; }
+
+/* Etwas Schönes */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.msg { display: flex; align-items: center; gap: 18px; text-align: left; width: 100%; }
+.msg img, .msg .noimg { width: 96px; height: 96px; border-radius: 16px; object-fit: cover; background: var(--line); flex: 0 0 auto; }
+.msg.playing { box-shadow: 0 0 0 4px var(--accent) inset; }
+.photo-view { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.photo-view img { max-width: 100%; max-height: 52vh; border-radius: var(--radius); }
+.photo-view .cap { font-size: 1.6rem; text-align: center; }
+.admin audio { width: 100%; margin-top: 6px; }
+.admin .recording { background: #fbe9e4; color: #8a2f22; }
+
+.admin label.dropzone { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 28px 16px; border: 3px dashed #b9ad9b; border-radius: 16px; background: #faf7f1; cursor: pointer; margin: 12px 0; font-weight: 400; }
+.dropzone b { font-size: 1.15rem; display: block; } .dropzone span { color: var(--soft); display: block; }
+.dropzone.over { border-color: var(--accent); background: #eef6f3; } .dropzone.busy { opacity: .5; }
+a.linkitem { color: var(--ink); text-decoration: none; display: flex; }

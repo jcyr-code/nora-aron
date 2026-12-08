@@ -59,7 +59,17 @@
     "call": "Call",
     "emergency": "In an emergency: 112",
     "noContacts": "In an emergency please call 112.",
-    "tapForVoice": "Tap the screen once so I can talk to you."
+    "tapForVoice": "Tap the screen once so I can talk to you.",
+    "btnNice": "Something nice",
+    "niceIntro": "What would you like?",
+    "niceMessages": "Messages for you",
+    "nicePhotos": "Look at photos",
+    "niceMusic": "Listen to music",
+    "messageFrom": "A message from {name}",
+    "stop": "Stop",
+    "nextPhoto": "Next photo",
+    "niceEmpty": "Nothing here yet. Your family can leave messages, photos and music for you.",
+    "niceLinks": "Videos and more"
   },
   "weekdaysShort": [
     "Mon",

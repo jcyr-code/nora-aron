@@ -59,7 +59,17 @@
     "call": "Anrufen",
     "emergency": "Im Notfall: 112",
     "noContacts": "Bitte ruf im Notfall die 112 an.",
-    "tapForVoice": "Tippe einmal auf den Bildschirm, dann kann ich mit dir sprechen."
+    "tapForVoice": "Tippe einmal auf den Bildschirm, dann kann ich mit dir sprechen.",
+    "btnNice": "Etwas Schönes",
+    "niceIntro": "Was möchtest du gern?",
+    "niceMessages": "Nachrichten für dich",
+    "nicePhotos": "Fotos ansehen",
+    "niceMusic": "Musik hören",
+    "messageFrom": "Eine Nachricht von {name}",
+    "stop": "Stopp",
+    "nextPhoto": "Nächstes Foto",
+    "niceEmpty": "Hier ist noch nichts. Deine Familie kann dir Nachrichten, Fotos und Musik hinterlegen.",
+    "niceLinks": "Videos und mehr"
   },
   "weekdaysShort": [
     "Mo",

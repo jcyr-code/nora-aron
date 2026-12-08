@@ -353,6 +353,7 @@ function showAsk() {
   add(t("btnToday"), openToday);
   add(t("btnFamily"), openFamily);
   if (data.worries.length || visitTitles().length) add(t("btnWorry"), openWorries);
+  add(t("btnNice"), openNice);
   add(t("btnHelp"), openHelp);
   add(t("noThanks"), () => say(t("allGood")), true);
   $("ask").classList.remove("hidden");
@@ -371,6 +372,159 @@ function closePanel() {
   $("panel").classList.add("hidden");
   $("home").classList.remove("hidden");
   if (recognition) try { recognition.stop(); } catch (e) {}
+  if (mediaPlaying) { player.pause(); mediaPlaying = false; }
+}
+
+/* ---------- Etwas Schönes: messages, photos, music ---------- */
+
+let mediaPlaying = false;
+function playBlob(blob, onEnd) {
+  speakSeq++; if ("speechSynthesis" in window) speechSynthesis.cancel();
+  player.pause();
+  player.src = URL.createObjectURL(blob);
+  player.volume = 1;
+  mediaPlaying = true;
+  player.onended = () => { mediaPlaying = false; player.onended = null; if (onEnd) onEnd(); };
+  player.play().catch(() => { mediaPlaying = false; });
+}
+function stopMedia() { player.pause(); mediaPlaying = false; document.querySelectorAll(".playing").forEach(e => e.classList.remove("playing")); }
+
+async function openNice() {
+  const [msgs, photos, music, links] = await Promise.all([mediaDb.all("message"), mediaDb.all("photo"), mediaDb.all("music"), mediaDb.all("link")]);
+  if (!msgs.length && !photos.length && !music.length && !links.length) { openPanel(t("btnNice"), '<p class="answer">' + esc(t("niceEmpty")) + "</p>"); say(t("niceEmpty")); return; }
+  const tiles = [];
+  if (msgs.length) tiles.push(["m", t("niceMessages")]);
+  if (photos.length) tiles.push(["p", t("nicePhotos")]);
+  if (music.length) tiles.push(["s", t("niceMusic")]);
+  if (links.length) tiles.push(["l", t("niceLinks")]);
+  const show = { m: () => niceMessages(msgs), p: () => nicePhotos(photos, 0), s: () => niceMusic(music), l: () => niceLinks(links) };
+  if (tiles.length === 1) return show[tiles[0][0]]();
+  openPanel(t("btnNice"), '<div class="tiles">' + tiles.map(([k, l]) => '<button class="big" data-k="' + k + '">' + esc(l) + "</button>").join("") + "</div>");
+  $("panelBody").querySelectorAll("[data-k]").forEach(b => b.onclick = () => show[b.dataset.k]());
+  say(t("niceIntro"));
+}
+function niceMessages(msgs) {
+  openPanel(t("niceMessages"), '<div class="list">' + msgs.map(m => {
+    const p = data.family.find(f => f.id === m.personId);
+    return '<button class="item msg" data-id="' + m.id + '">' + (p && p.photo ? '<img alt="" src="' + p.photo + '">' : '<div class="noimg"></div>') +
+      "<span>" + esc(m.title || (p ? p.name : "")) + (p ? "<small>" + esc(p.relation || "") + "</small>" : "") + "</span></button>";
+  }).join("") + '</div><button class="big" id="mediaStop">' + esc(t("stop")) + "</button>");
+  $("mediaStop").onclick = stopMedia;
+  $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => {
+    stopMedia(); el.classList.add("playing");
+    playBlob(msgs.find(x => x.id === el.dataset.id).blob, () => el.classList.remove("playing"));
+  });
+}
+function nicePhotos(photos, i) {
+  const ph = photos[i];
+  openPanel(t("nicePhotos"), '<div class="photo-view"><img alt="" src="' + ph.dataUrl + '"><div class="cap">' + esc(ph.title || "") + "</div>" +
+    (photos.length > 1 ? '<button class="big accent" id="photoNext">' + esc(t("nextPhoto")) + "</button>" : "") + "</div>");
+  if ($("photoNext")) $("photoNext").onclick = () => nicePhotos(photos, (i + 1) % photos.length);
+  if (ph.title) say(ph.title); else { $("bubble").textContent = ""; }
+}
+function niceMusic(music) {
+  openPanel(t("niceMusic"), '<div class="list">' + music.map(m => '<button class="item msg" data-id="' + m.id + '"><span>' + esc(m.title) + "</span></button>").join("") +
+    '</div><button class="big" id="mediaStop">' + esc(t("stop")) + "</button>");
+  $("mediaStop").onclick = stopMedia;
+  $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => {
+    stopMedia(); el.classList.add("playing");
+    playBlob(music.find(x => x.id === el.dataset.id).blob, () => el.classList.remove("playing"));
+  });
+}
+
+function niceLinks(links) {
+  openPanel(t("niceLinks"), '<div class="list">' + links.map(l => '<a class="item msg linkitem" target="_blank" rel="noopener" href="' + esc(l.url) + '"><span>' + esc(l.title) + "</span></a>").join("") + "</div>");
+}
+
+// Sort dropped or chosen files by type: pictures become photos, audio becomes music.
+async function addMediaFiles(files) {
+  let n = 0;
+  for (const f of files) {
+    const name = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+    if (f.type.startsWith("image/")) {
+      const dataUrl = await resizeImage(f, 1400).catch(() => null);
+      if (dataUrl) { await mediaDb.put({ id: uid(), kind: "photo", title: "", dataUrl, created: Date.now() + n }); n++; }
+    } else if (f.type.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg)$/i.test(f.name)) {
+      await mediaDb.put({ id: uid(), kind: "music", title: name, blob: f, created: Date.now() + n }); n++;
+    }
+  }
+  return n;
+}
+
+function adminNice(el) {
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Sprachnachrichten der Familie, Fotos von früher, Lieblingsmusik und Links. Eine vertraute Stimme beruhigt oft mehr als alles andere. Diese Inhalte liegen nur auf diesem Gerät und sind nicht in der Sicherungsdatei.</p>');
+  const lists = document.createElement("div");
+  const refresh = async () => {
+    lists.innerHTML = "";
+    const items = await mediaDb.all();
+    for (const it of items) {
+      const c = document.createElement("div"); c.className = "card";
+      if (it.kind === "photo") c.insertAdjacentHTML("beforeend", '<img class="thumb" src="' + it.dataUrl + '">');
+      else if (it.kind === "link") c.insertAdjacentHTML("beforeend", '<p class="hint">Link: ' + esc(it.url) + "</p>");
+      else { const a = document.createElement("audio"); a.controls = true; a.src = URL.createObjectURL(it.blob); c.appendChild(a); }
+      const upd = async patch => { Object.assign(it, patch); await mediaDb.put(it); };
+      c.appendChild(field(it.kind === "photo" ? "Was ist zu sehen? (wird vorgelesen)" : "Titel", it.title, v => upd({ title: v }),
+        { placeholder: it.kind === "photo" ? "z. B. Das ist euer Garten im Sommer 1985" : "" }));
+      if (it.kind === "music" || it.kind === "message") {
+        c.appendChild(field("Art", it.kind === "music" ? "music" : "msg:" + (it.personId || ""), async v => {
+          if (v === "music") await upd({ kind: "music", personId: "" });
+          else { const pid = v.slice(4), p = data.family.find(f => f.id === pid); await upd({ kind: "message", personId: pid, title: it.title || (p ? t("messageFrom", { name: p.name }) : "Nachricht") }); }
+          refresh();
+        }, { options: [["music", "Musik"], ...data.family.map(f => ["msg:" + f.id, "Nachricht von " + f.name]), ["msg:", "Nachricht von jemand anderem"]] }));
+      }
+      c.appendChild(buttons([t("remove"), async () => { await mediaDb.del(it.id); refresh(); }, "danger"]));
+      lists.appendChild(c);
+    }
+  };
+
+  // Voice message
+  const m = document.createElement("div"); m.className = "card";
+  m.innerHTML = "<h3>Sprachnachricht aufnehmen</h3>";
+  let who = (data.family[0] || {}).id || "", title = "";
+  m.append(
+    field("Von wem?", who, v => who = v, { options: [...data.family.map(f => [f.id, f.name]), ["", "Jemand anderes"]] }),
+    field("Titel (optional)", "", v => title = v, { placeholder: "z. B. Gruß von Jobby" })
+  );
+  const recorder = createRecorder();
+  const status = document.createElement("p"); status.className = "hint";
+  const saveMsg = async blob => {
+    const p = data.family.find(f => f.id === who);
+    await mediaDb.put({ id: uid(), kind: "message", personId: who, title: title || (p ? t("messageFrom", { name: p.name }) : "Nachricht"), blob, created: Date.now() });
+    toast(t("saved")); refresh();
+  };
+  m.append(buttons(["Aufnahme starten", async function () {
+    if (!recorder.active) {
+      try { await recorder.start(); this.textContent = "Aufnahme beenden und speichern"; this.classList.add("recording"); status.textContent = "Aufnahme läuft … sprich jetzt."; }
+      catch (e) { status.textContent = "Mikrofon nicht verfügbar: " + e.message; }
+    } else {
+      const blob = await recorder.stop(); this.textContent = "Aufnahme starten"; this.classList.remove("recording"); status.textContent = "";
+      if (blob && blob.size) saveMsg(blob);
+    }
+  }]), status);
+
+  // One drop zone for everything
+  const dz = document.createElement("label"); dz.className = "dropzone";
+  dz.innerHTML = '<b>Fotos, Musik oder Sprachaufnahmen hier ablegen</b><span>oder antippen und auswählen, gern viele auf einmal</span><input type="file" accept="image/*,audio/*" multiple hidden>';
+  const take = async files => { dz.classList.add("busy"); const n = await addMediaFiles([...files]); dz.classList.remove("busy"); toast(n ? n + " hinzugefügt" : "Keine passenden Dateien"); refresh(); };
+  dz.querySelector("input").onchange = ev => { take(ev.target.files); ev.target.value = ""; };
+  ["dragenter", "dragover"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", ev => take(ev.dataTransfer.files));
+
+  // Link
+  const lk = document.createElement("div"); lk.className = "card";
+  lk.innerHTML = '<h3>Link hinzufügen</h3><p class="hint">Zum Beispiel ein YouTube-Video, eine Playlist oder ein geteiltes Fotoalbum. Der Link öffnet sich im Browser und braucht Internet.</p>' +
+    '<label>Titel</label><input id="niceLinkTitle" placeholder="z. B. Schlager von früher"><label>Link</label><input id="niceLinkUrl" type="url" placeholder="https://…">';
+  lk.appendChild(buttons([t("add"), async () => {
+    let url = lk.querySelector("#niceLinkUrl").value.trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+    await mediaDb.put({ id: uid(), kind: "link", title: lk.querySelector("#niceLinkTitle").value.trim() || url, url, created: Date.now() });
+    lk.querySelector("#niceLinkTitle").value = ""; lk.querySelector("#niceLinkUrl").value = ""; toast(t("saved")); refresh();
+  }]));
+
+  el.append(dz, m, lk, lists);
+  refresh();
 }
 
 function openToday() {
@@ -563,7 +717,7 @@ $("pinInput").onkeydown = e => { if (e.key === "Enter") $("pinOk").click(); };
 })();
 
 const ADMIN_TABS = [
-  ["family", "Familie"], ["schedule", "Tagesplan"], ["worries", "Sorgen"], ["person", "Person"], ["helper", "Helfer & Stimme"],
+  ["family", "Familie"], ["schedule", "Tagesplan"], ["worries", "Sorgen"], ["nice", "Schönes"], ["person", "Person"], ["helper", "Helfer & Stimme"],
   ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["ai", "KI"], ["backup", "Sichern & Zurücksetzen"]
 ];
 let adminTab = "family";
@@ -586,7 +740,7 @@ function renderAdmin() {
   const body = $("adminBody");
   body.innerHTML = "";
   ({ person: adminPerson, helper: adminHelper, family: adminFamily, schedule: adminSchedule, worries: adminWorries,
-     behaviour: adminBehaviour, ai: adminAi, interview: adminInterview, backup: adminBackup })[adminTab](body);
+     nice: adminNice, behaviour: adminBehaviour, ai: adminAi, interview: adminInterview, backup: adminBackup })[adminTab](body);
   // Rarely needed settings go under "Mehr Optionen"
   const adv = [...body.children].filter(c => c.dataset && c.dataset.adv);
   if (adv.length) {
@@ -894,7 +1048,7 @@ function adminBackup(el) {
     ),
     buttons(["Alles löschen und neu beginnen", () => {
       downloadBackup();
-      setTimeout(() => { localStorage.removeItem(STORE_KEY); ttsDb.clear(); sessionStorage.clear(); location.reload(); }, 1500);
+      setTimeout(() => { localStorage.removeItem(STORE_KEY); ttsDb.clear(); mediaDb.clear(); sessionStorage.clear(); location.reload(); }, 1500);
     }, "danger"])
   );
   el.insertAdjacentHTML("beforeend", '<p class="hint">„Ersteinrichtung neu starten“ behält Familie, Tagesplan und Sorgen. „Alles löschen“ entfernt alles von diesem Gerät. Vorher wird automatisch eine Sicherung heruntergeladen.</p>');
@@ -929,6 +1083,7 @@ $("btnFamily").onclick = openFamily;
 $("btnWorry").onclick = openWorries;
 $("btnTalk").onclick = openTalk;
 $("btnHelp").onclick = openHelp;
+$("btnNice").onclick = openNice;
 $("panelBack").onclick = closePanel;
 
 ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => {
