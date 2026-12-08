@@ -795,6 +795,8 @@ $("pinNewOk").onclick = () => {
 };
 $("pinInput").onkeydown = e => { if (e.key === "Enter") $("pinOk").click(); };
 
+$("gearBtn").onclick = askPin;
+
 // Long-press the avatar (1.5 s) to open settings
 (() => {
   let timer = null;
