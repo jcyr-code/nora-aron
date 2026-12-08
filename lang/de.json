@@ -53,7 +53,12 @@
     "visitDone": "{title} war heute schon da, {when}.",
     "visitTomorrow": "Heute kommt {title} nicht mehr. Morgen wieder, {when}.",
     "visitNotToday": "Heute kommt {title} nicht.",
-    "visitAsk": "Kommt {title} noch?"
+    "visitAsk": "Kommt {title} noch?",
+    "btnHelp": "Ich brauche Hilfe",
+    "helpIntro": "Ich helfe dir. Das sind die Menschen, die du anrufen kannst.",
+    "call": "Anrufen",
+    "emergency": "Im Notfall: 112",
+    "noContacts": "Bitte ruf im Notfall die 112 an."
   },
   "weekdaysShort": [
     "Mo",

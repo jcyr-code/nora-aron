@@ -345,6 +345,7 @@ function showAsk() {
   add(t("btnToday"), openToday);
   add(t("btnFamily"), openFamily);
   if (data.worries.length || visitTitles().length) add(t("btnWorry"), openWorries);
+  add(t("btnHelp"), openHelp);
   add(t("noThanks"), () => say(t("allGood")), true);
   $("ask").classList.remove("hidden");
   speak(t("needSomething"));
@@ -408,6 +409,23 @@ function openWorries() {
   speak(t("worryIntro"));
 }
 
+function emergencyContacts() {
+  return data.family.filter(p => p.prio > 0 && p.phone).sort((a, b) => a.prio - b.prio);
+}
+function openHelp() {
+  const list = emergencyContacts();
+  const html = (list.length ? '<div class="list">' + list.map(p =>
+    '<div class="contact">' + (p.photo ? '<img alt="" src="' + p.photo + '">' : '<div class="noimg"></div>') +
+    '<div class="who">' + esc(p.name) + (p.relation ? ", " + esc(p.relation) : "") + "<small>" + esc(p.phone) + "</small></div>" +
+    '<a class="callbtn" href="tel:' + esc(p.phone.replace(/[^+\d]/g, "")) + '">' + esc(t("call")) + "</a></div>").join("") + "</div>" : "") +
+    '<p class="sos">' + esc(t("emergency")) + "</p>";
+  openPanel(t("btnHelp"), html);
+  if (list.length) {
+    const p = list[0];
+    say(t("helpIntro") + " " + p.name + (p.relation ? ", " + p.relation : "") + ": " + p.phone.split("").join(" ") + ".");
+  } else say(t("noContacts"));
+}
+
 let recognition = null, talkHistory = [];
 function openTalk() {
   talkHistory = [];
@@ -463,7 +481,7 @@ function contextForAi() {
   return [
     "Person: " + JSON.stringify(data.profile),
     "Jetzt: " + orientationSentence(d),
-    "Familie: " + JSON.stringify(data.family.map(({ name, relation, note }) => ({ name, relation, note }))),
+    "Familie: " + JSON.stringify(data.family.map(({ name, relation, note, phone, prio }) => ({ name, relation, note, phone, notfallPrio: prio || null }))),
     "Besuche jetzt: " + visitTitles().map(v => visitStatus(v, d)).join(" | "),
     "Heute: " + JSON.stringify(todaysEntries(d).map(({ title, from, to, say }) => ({ title, from, to, say }))),
     "Wiederkehrende Sorgen und die Antworten, die die Familie dafür festgelegt hat: " + JSON.stringify(data.worries.map(({ question, answer }) => ({ question, answer })))
@@ -480,7 +498,7 @@ async function answerQuestion(q) {
     "Wenn eine Frage zu einer hinterlegten Sorge passt, verwende genau die festgelegte Antwort der Familie. " +
     "Fragt die Person, ob jemand schon da war oder noch kommt, nenne die aktuelle Uhrzeit und das Zeitfenster aus dem Tagesplan. " +
     "Erfinde keine Fakten über Familie, Termine oder Gesundheit. Wenn du etwas nicht weißt, sag freundlich, dass ein Angehöriger helfen kann. " +
-    "Gib keine medizinischen Ratschläge.\n\n" + contextForAi();
+    "Gib keine medizinischen Ratschläge. Bei Anzeichen eines Notfalls nenne den ersten Notfallkontakt mit Nummer und die 112.\n\n" + contextForAi();
   talkHistory.push({ role: "user", content: q });
   try {
     const a = await aiChat(data.ai, system, talkHistory.slice(-8), { effort: "low", maxTokens: 2000 });
@@ -655,6 +673,8 @@ function adminFamily(el) {
       field("Name", p.name, v => p.name = v),
       field("Beziehung (z. B. dein Sohn, deine Enkelin)", p.relation, v => p.relation = v),
       field("Notiz (z. B. wohnt in Köln, kommt sonntags)", p.note, v => p.note = v),
+      field("Telefonnummer", p.phone, v => p.phone = v, { type: "tel" }),
+      field("Notfallkontakt", String(p.prio || 0), v => p.prio = Number(v), { options: [["0", "Nein"], ["1", "Ja, zuerst anrufen (1)"], ["2", "Ja, als Zweites (2)"], ["3", "Ja, als Drittes (3)"]] }),
       img,
       buttons([t("remove"), () => { data.family = data.family.filter(x => x !== p); save(); renderAdmin(); }, "danger"])
     ));
@@ -853,6 +873,7 @@ $("btnToday").onclick = openToday;
 $("btnFamily").onclick = openFamily;
 $("btnWorry").onclick = openWorries;
 $("btnTalk").onclick = openTalk;
+$("btnHelp").onclick = openHelp;
 $("panelBack").onclick = closePanel;
 
 ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => {
@@ -899,6 +920,8 @@ function openWizard() {
       () => { draft.city = $("wzCity").value.trim(); return true; }),
     () => step("Wer gehört zur Familie?",
       '<div id="wzFam"></div><div class="grid2"><input id="wzFName" placeholder="Name, z. B. Jobby"><input id="wzFRel" placeholder="z. B. dein Schwiegersohn"></div>' +
+      '<input id="wzFPhone" type="tel" placeholder="Telefonnummer (optional)">' +
+      '<label class="wz-check"><input id="wzFSos" type="checkbox"> Notfallkontakt (wird in dieser Reihenfolge angezeigt)</label>' +
       '<label class="wz-photo">Foto (optional)<input id="wzFPhoto" type="file" accept="image/*"></label><button id="wzFAdd">+ Person hinzufügen</button>',
       () => { addFam(); return true; },
       () => { renderFam(); $("wzFAdd").onclick = () => { addFam(); renderFam(); }; }),
@@ -913,11 +936,13 @@ function openWizard() {
   function addFam() {
     const name = $("wzFName") && $("wzFName").value.trim();
     if (!name) return;
-    draft.family.push({ id: uid(), name, relation: $("wzFRel").value.trim(), note: "", photo: pendingPhoto || "" });
-    pendingPhoto = null; $("wzFName").value = ""; $("wzFRel").value = ""; $("wzFPhoto").value = "";
+    const phone = $("wzFPhone").value.trim();
+    const prio = $("wzFSos").checked ? draft.family.filter(f => f.prio > 0).length + 1 : 0;
+    draft.family.push({ id: uid(), name, relation: $("wzFRel").value.trim(), note: "", phone, prio, photo: pendingPhoto || "" });
+    pendingPhoto = null; ["wzFName", "wzFRel", "wzFPhone", "wzFPhoto"].forEach(id => $(id).value = ""); $("wzFSos").checked = false;
   }
   function renderFam() {
-    $("wzFam").innerHTML = draft.family.map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + "</div>").join("");
+    $("wzFam").innerHTML = draft.family.map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + (f.prio ? " – Notfallkontakt " + f.prio : "") + "</div>").join("");
     $("wzFPhoto").onchange = async ev => { pendingPhoto = await resizeImage(ev.target.files[0], 480).catch(() => null); };
   }
   function step(title, html, ok, after, noNext, nextLabel) {

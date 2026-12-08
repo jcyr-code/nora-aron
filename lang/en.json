@@ -53,7 +53,12 @@
     "visitDone": "{title} has already been here today, {when}.",
     "visitTomorrow": "{title} is not coming again today. Tomorrow, {when}.",
     "visitNotToday": "{title} is not coming today.",
-    "visitAsk": "Is {title} still coming?"
+    "visitAsk": "Is {title} still coming?",
+    "btnHelp": "I need help",
+    "helpIntro": "I am here. These are the people you can call.",
+    "call": "Call",
+    "emergency": "In an emergency: 112",
+    "noContacts": "In an emergency please call 112."
   },
   "weekdaysShort": [
     "Mon",

@@ -121,3 +121,14 @@ button.big { font-size: 1.5rem; padding: 1.3rem 1rem; min-height: 96px; }
 .admin summary { cursor: pointer; font-weight: 600; color: var(--soft); }
 @media (max-width: 700px) { .wz-box .grid2, .wz-choice { grid-template-columns: 1fr; } }
 .wz-photo input[type=file] { font-size: 1.1rem; padding: 12px; border: 2px dashed var(--line); border-radius: 16px; background: var(--card); }
+
+/* Help / emergency */
+button.big.help { grid-column: 1 / -1; background: #fbe9e4; box-shadow: 0 0 0 2px #e8b9ad inset; color: #8a2f22; }
+.contact { display: flex; align-items: center; gap: 18px; background: var(--card); border-radius: var(--radius); padding: 16px 20px; box-shadow: 0 0 0 2px var(--line) inset; }
+.contact img, .contact .noimg { width: 96px; height: 96px; border-radius: 16px; object-fit: cover; background: var(--line); flex: 0 0 auto; }
+.contact .who { flex: 1; font-size: 1.5rem; }
+.contact .who small { display: block; font-size: 1.3rem; color: var(--soft); letter-spacing: .03em; }
+.contact a.callbtn { background: var(--accent); color: #fff; text-decoration: none; border-radius: var(--radius); padding: 1rem 1.4rem; font-size: 1.3rem; }
+.sos { font-size: 1.6rem; font-weight: 700; color: #8a2f22; text-align: center; margin-top: 6px; }
+.wz-check { display: flex; align-items: center; gap: 10px; font-size: 1.15rem; }
+.wz-box .wz-check input { width: 26px; height: 26px; padding: 0; flex: 0 0 auto; }
