@@ -1,0 +1,961 @@
+// Nora & Aron – a calm companion for people with dementia.
+// Everything is stored on this device (localStorage). No server needed.
+"use strict";
+
+/* ---------- Data ---------- */
+
+const STORE_KEY = "noraaron.data.v1";
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+const DEFAULT_DATA = {
+  lang: "de",
+  persona: "nora",
+  personaName: "",
+  personaPhoto: "",
+  voices: { nora: "", aron: "" },
+  pin: "1234",
+  profile: { name: "", callName: "", birthYear: "", city: "", address: "", about: "" },
+  family: [],
+  schedule: [],
+  worries: [],
+  settings: {
+    camera: false,
+    sensitivity: 12,
+    greetEveryMin: 60,
+    askEveryMin: 120,
+    sleepAfterMin: 2,
+    nightFrom: "22:00",
+    nightTo: "06:30",
+    nightMessage: "Es ist mitten in der Nacht. Du kannst dich wieder hinlegen und weiterschlafen.",
+    speechRate: 0.9
+  },
+  ai: { provider: "", model: "", apiKey: "", baseUrl: "" },
+  tts: { provider: "device", apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
+  customPacks: {}
+};
+
+let data = load();
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (!raw) return structuredClone(DEFAULT_DATA);
+    return deepMerge(structuredClone(DEFAULT_DATA), raw);
+  } catch (e) { return structuredClone(DEFAULT_DATA); }
+}
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
+  catch (e) { toast("Speicher voll: bitte weniger oder kleinere Fotos verwenden"); }
+}
+function deepMerge(a, b) {
+  for (const k of Object.keys(b || {})) {
+    if (b[k] && typeof b[k] === "object" && !Array.isArray(b[k]) && a[k] && typeof a[k] === "object" && !Array.isArray(a[k])) deepMerge(a[k], b[k]);
+    else a[k] = b[k];
+  }
+  return a;
+}
+
+/* ---------- Language packs ---------- */
+
+let pack = null, fallbackPack = null;
+async function loadPack(code) {
+  const get = async c => data.customPacks[c] || (await fetch("lang/" + c + ".json").then(r => r.ok ? r.json() : null).catch(() => null));
+  fallbackPack = fallbackPack || await get("de");
+  pack = (await get(code)) || fallbackPack;
+  document.documentElement.lang = pack.code;
+  document.querySelectorAll("[data-t]").forEach(el => el.textContent = t(el.dataset.t));
+}
+function t(key, vars = {}) {
+  let s = (pack && pack.texts[key]) || (fallbackPack && fallbackPack.texts[key]) || key;
+  for (const [k, v] of Object.entries(vars)) s = s.split("{" + k + "}").join(v);
+  return s;
+}
+const locale = () => (pack && pack.speechLang) || "de-DE";
+const personaName = () => data.personaName || (data.persona === "aron" ? "Aron" : "Nora");
+
+/* ---------- Avatar ---------- */
+
+function avatarSvg() {
+  if (data.personaPhoto) return '<img alt="" src="' + data.personaPhoto + '">';
+  const aron = data.persona === "aron";
+  const bg = aron ? "#d9e6f2" : "#f3dfd6";
+  const hair = aron ? "#6b5a4a" : "#8a5a44";
+  const hairBack = aron ? "" : '<path d="M25 84C20 44 32 26 50 26s30 18 25 58z" fill="' + hair + '"/>';
+  const hairFront = aron
+    ? '<path d="M28 44c0-16 10-24 22-24s22 8 22 24c-4-6-10-9-22-9s-18 3-22 9z" fill="' + hair + '"/>'
+    : '<path d="M28 50c0-14 10-22 22-22s22 8 22 22c-6-8-14-11-22-11s-16 3-22 11z" fill="' + hair + '"/>';
+  return '<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="' + bg + '"/>' + hairBack +
+    '<circle cx="50" cy="52" r="22" fill="#f1c9a5"/>' + hairFront +
+    '<circle cx="42" cy="52" r="2.6" fill="#3a2f28"/><circle cx="58" cy="52" r="2.6" fill="#3a2f28"/>' +
+    '<path d="M42 61c4 4 12 4 16 0" stroke="#3a2f28" stroke-width="2.4" fill="none" stroke-linecap="round"/>' +
+    '<path d="M22 100c4-14 15-22 28-22s24 8 28 22z" fill="' + (aron ? "#2f6f62" : "#b5655a") + '"/></svg>';
+}
+function renderAvatars() { document.querySelectorAll("[data-avatar]").forEach(el => el.innerHTML = avatarSvg()); }
+
+/* ---------- Time helpers ---------- */
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const toMin = hhmm => { if (!hhmm) return null; const [h, m] = hhmm.split(":").map(Number); return h * 60 + (m || 0); };
+const nowMin = (d = new Date()) => d.getHours() * 60 + d.getMinutes();
+const dayIdx = (d = new Date()) => (d.getDay() + 6) % 7; // Monday = 0
+const todayKey = (d = new Date()) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+function inRange(min, from, to) { return from <= to ? (min >= from && min < to) : (min >= from || min < to); }
+function isNight() { return inRange(nowMin(), toMin(data.settings.nightFrom), toMin(data.settings.nightTo)); }
+function daypart(h) { return h < 5 ? "night" : h < 10 ? "morning" : h < 12 ? "forenoon" : h < 14 ? "noon" : h < 18 ? "afternoon" : h < 22 ? "evening" : "night"; }
+function greetingWord(h) { return h < 5 ? "goodNight" : h < 11 ? "goodMorning" : h < 18 ? "goodDay" : h < 22 ? "goodEvening" : "goodNight"; }
+function fmtWeekday(d) { return new Intl.DateTimeFormat(locale(), { weekday: "long" }).format(d); }
+function fmtDate(d) { return new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long", year: "numeric" }).format(d); }
+function fmtTime(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+function callName() { return data.profile.callName || (data.profile.name || "").split(" ")[0]; }
+
+function orientationSentence(d = new Date()) {
+  return t("itIs", { weekday: fmtWeekday(d), date: fmtDate(d), time: fmtTime(d), daypart: t(daypart(d.getHours())) });
+}
+function homeSentence() { return t("youAreHome", { place: data.profile.city ? t("inPlace", { city: data.profile.city }) : "" }); }
+
+/* ---------- Schedule ---------- */
+
+function todaysEntries(d = new Date()) {
+  return data.schedule.filter(e => (e.days || []).includes(dayIdx(d))).sort((a, b) => toMin(a.from) - toMin(b.from));
+}
+function timeText(e) { return e.to ? t("between", { from: e.from, to: e.to }) : t("at", { from: e.from }); }
+function nextEntry() {
+  const m = nowMin();
+  return todaysEntries().find(e => (toMin(e.to) ?? toMin(e.from) + 1) > m && e.kind !== "hint");
+}
+// "Is the AWO still coming? Has it been here?" answered from the plan and the clock.
+function visitTitles() {
+  return [...new Set(data.schedule.filter(e => e.kind === "visit" && e.title).map(e => e.title))];
+}
+function visitStatus(title, d = new Date()) {
+  const m = nowMin(d);
+  const list = todaysEntries(d).filter(e => e.title === title);
+  const parts = [t("nowIs", { time: fmtTime(d) })];
+  const endOf = e => toMin(e.to) ?? toMin(e.from) + 1;
+  const current = list.find(e => toMin(e.from) <= m && m < endOf(e));
+  const later = list.find(e => toMin(e.from) > m);
+  const done = list.filter(e => endOf(e) <= m).pop();
+  if (current) parts.push(t("visitNow", { title, to: current.to || current.from }));
+  else if (later) { if (done) parts.push(t("visitDone", { title, when: timeText(done) })); parts.push(t("visitLater", { title, when: timeText(later) })); }
+  else if (done) {
+    parts.push(t("visitDone", { title, when: timeText(done) }));
+    const tomorrow = new Date(d.getTime() + 86400000);
+    const next = todaysEntries(tomorrow).find(e => e.title === title);
+    if (next) parts.push(t("visitTomorrow", { title, when: timeText(next) }));
+  } else {
+    parts.push(t("visitNotToday", { title }));
+    const tomorrow = new Date(d.getTime() + 86400000);
+    const next = todaysEntries(tomorrow).find(e => e.title === title);
+    if (next) parts.push(t("visitTomorrow", { title, when: timeText(next) }).replace(/^[^.]*\.\s*/, ""));
+  }
+  return parts.map(cap).join(" ");
+}
+const cap = x => x ? x.charAt(0).toUpperCase() + x.slice(1) : x;
+function entrySpeech(e) { return e.say || (e.title + ", " + timeText(e) + "."); }
+
+const announced = {}; // id -> last announce timestamp (ms)
+function checkReminders() {
+  const m = nowMin(), now = Date.now();
+  for (const e of todaysEntries()) {
+    const from = toMin(e.from);
+    const end = toMin(e.to) ?? from + 1;
+    const start = from - (Number(e.remindBefore) || 0);
+    if (m < start || m >= end) continue;
+    const key = e.id + "@" + todayKey();
+    const last = announced[key];
+    const repeat = (Number(e.repeatEvery) || 0) * 60000;
+    if (!last || (repeat && now - last >= repeat)) {
+      announced[key] = now;
+      wake();
+      say(entrySpeech(e));
+    }
+  }
+}
+
+/* ---------- Speech ---------- */
+
+let speechReady = false;
+function pickVoice() {
+  const voices = speechSynthesis.getVoices();
+  const wanted = data.voices[data.persona];
+  if (wanted) { const v = voices.find(v => v.name === wanted); if (v) return v; }
+  const lang = locale().slice(0, 2);
+  const mine = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith(lang));
+  const female = /anna|petra|helena|marlene|vicki|katja|sara|serena|kate|samantha|karen|female|frau/i;
+  const male = /markus|yannick|hans|martin|conrad|stefan|daniel|thomas|alex|male|mann/i;
+  const re = data.persona === "aron" ? male : female;
+  return mine.find(v => re.test(v.name)) || mine[0] || null;
+}
+// One shared audio element, unlocked by the first tap (needed on iPad).
+const player = new Audio();
+let speakSeq = 0;
+function silentWav() {
+  const n = 800, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+function unlockAudio() {
+  player.src = silentWav();
+  player.play().catch(() => {});
+  if ("speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(" "));
+}
+function cloudVoiceReady() { return data.tts.provider !== "device" && !!data.tts.apiKey; }
+
+function speakDevice(text) {
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = pickVoice();
+  if (v) u.voice = v;
+  u.lang = locale();
+  u.rate = Number(data.settings.speechRate) || 0.9;
+  u.volume = isNight() ? 0.6 : 1;
+  speechSynthesis.speak(u);
+}
+async function speak(text) {
+  if (!speechReady || !text) return;
+  const seq = ++speakSeq;
+  player.pause();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if (!cloudVoiceReady()) return speakDevice(text);
+  try {
+    const blob = await ttsAudio(data.tts, text, { persona: data.persona, langCode: locale(), rate: data.settings.speechRate });
+    if (seq !== speakSeq) return; // something newer is being said
+    player.src = URL.createObjectURL(blob);
+    player.volume = isNight() ? 0.6 : 1;
+    await player.play();
+  } catch (e) {
+    console.warn("Cloud voice failed, using device voice", e);
+    if (seq === speakSeq) speakDevice(text);
+  }
+}
+function say(text) { $("bubble").textContent = text; speak(text); }
+
+/* ---------- Home ---------- */
+
+function renderHome() {
+  const d = new Date();
+  $("weekday").textContent = fmtWeekday(d);
+  $("date").textContent = fmtDate(d);
+  $("time").textContent = fmtTime(d);
+  $("greeting").textContent = t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "");
+  $("place").textContent = homeSentence();
+  $("sleepTime").textContent = fmtTime(d);
+  $("sleepDay").textContent = fmtWeekday(d) + ", " + fmtDate(d);
+  const n = nextEntry();
+  $("nextBox").innerHTML = n ? "<b>" + esc(t("next")) + "</b>" + esc(cap(n.title)) + ", " + esc(timeText(n)) : "";
+  $("btnTalk").textContent = t("btnTalk", { persona: personaName() });
+  $("btnWorry").classList.toggle("hidden", !data.worries.length && !visitTitles().length);
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function greet() {
+  const d = new Date();
+  let text;
+  if (isNight()) text = data.settings.nightMessage;
+  else {
+    text = t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "") + ". " + orientationSentence(d) + " " + homeSentence();
+    const n = nextEntry();
+    if (n) text += " " + t("next") + ": " + n.title + ", " + timeText(n) + ".";
+  }
+  say(text);
+}
+
+/* ---------- Presence, sleep, wake ---------- */
+
+let lastActivity = Date.now(), lastGreet = 0, lastAsk = Date.now(), sleeping = false;
+
+function wake() {
+  lastActivity = Date.now();
+  if (sleeping) { sleeping = false; $("sleep").classList.add("hidden"); }
+}
+function goSleep() {
+  if (sleeping || !$("admin").classList.contains("hidden")) return;
+  sleeping = true;
+  closePanel();
+  $("ask").classList.add("hidden");
+  $("bubble").textContent = "";
+  $("sleep").classList.remove("hidden");
+}
+function onPresence() {
+  const wasSleeping = sleeping;
+  wake();
+  const now = Date.now();
+  const greetGap = (Number(data.settings.greetEveryMin) || 0) * 60000;
+  if (wasSleeping && now - lastGreet >= greetGap) {
+    lastGreet = now;
+    greet();
+    const askGap = (Number(data.settings.askEveryMin) || 0) * 60000;
+    if (askGap && !isNight() && now - lastAsk >= askGap) { lastAsk = now; setTimeout(showAsk, 9000); }
+  }
+}
+
+// Camera motion detection: compares tiny grey frames, nothing is recorded or stored.
+let camStream = null, camTimer = null, prevFrame = null, hits = 0;
+async function startCamera() {
+  stopCamera();
+  if (!data.settings.camera || !navigator.mediaDevices) return;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 320, height: 240 }, audio: false });
+    const v = $("cam"); v.srcObject = camStream; await v.play();
+    const c = $("camCanvas"), ctx = c.getContext("2d", { willReadFrequently: true });
+    camTimer = setInterval(() => {
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      const grey = new Uint8Array(c.width * c.height);
+      for (let i = 0; i < grey.length; i++) grey[i] = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 3;
+      if (prevFrame) {
+        let diff = 0;
+        for (let i = 0; i < grey.length; i++) diff += Math.abs(grey[i] - prevFrame[i]);
+        diff /= grey.length;
+        hits = diff > (31 - Number(data.settings.sensitivity || 12)) ? hits + 1 : 0;
+        if (hits >= 2) { hits = 0; onPresence(); }
+      }
+      prevFrame = grey;
+    }, 500);
+  } catch (e) { toast("Kamera nicht verfügbar: " + e.message); }
+}
+function stopCamera() {
+  clearInterval(camTimer); camTimer = null; prevFrame = null;
+  if (camStream) camStream.getTracks().forEach(tr => tr.stop());
+  camStream = null;
+}
+
+let wakeLock = null;
+async function keepScreenOn() {
+  try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) { /* not supported */ }
+}
+
+/* ---------- "Do you need anything?" ---------- */
+
+function showAsk() {
+  if (sleeping) return;
+  const b = $("askButtons");
+  b.innerHTML = "";
+  const add = (label, fn, accent) => {
+    const btn = document.createElement("button");
+    btn.className = "big" + (accent ? " accent" : "");
+    btn.textContent = label;
+    btn.onclick = () => { $("ask").classList.add("hidden"); fn(); };
+    b.appendChild(btn);
+  };
+  add(t("btnToday"), openToday);
+  add(t("btnFamily"), openFamily);
+  if (data.worries.length || visitTitles().length) add(t("btnWorry"), openWorries);
+  add(t("noThanks"), () => say(t("allGood")), true);
+  $("ask").classList.remove("hidden");
+  speak(t("needSomething"));
+}
+
+/* ---------- Panels ---------- */
+
+function openPanel(title, html) {
+  $("panelTitle").textContent = title;
+  $("panelBody").innerHTML = html;
+  $("panel").classList.remove("hidden");
+  $("home").classList.add("hidden");
+}
+function closePanel() {
+  $("panel").classList.add("hidden");
+  $("home").classList.remove("hidden");
+  if (recognition) try { recognition.stop(); } catch (e) {}
+}
+
+function openToday() {
+  const list = todaysEntries();
+  const html = '<p class="answer">' + esc(orientationSentence()) + "</p>" +
+    (list.length ? '<div class="list">' + list.map(e => '<div class="item">' + esc(e.title) + "<small>" + esc(timeText(e)) + "</small></div>").join("") + "</div>"
+      : '<p class="answer">' + esc(t("nothingToday")) + "</p>");
+  openPanel(t("today"), html);
+  const parts = [orientationSentence()];
+  const upcoming = list.filter(e => e.kind !== "hint");
+  if (upcoming.length) parts.push(t("today") + ": " + upcoming.map(e => e.title + " " + timeText(e)).join(". ") + ".");
+  else parts.push(t("nothingToday"));
+  say(parts.join(" "));
+}
+
+function openFamily() {
+  const html = '<div class="family">' + data.family.map(p =>
+    '<button class="person" data-id="' + p.id + '">' +
+    (p.photo ? '<img alt="" src="' + p.photo + '">' : '<div class="noimg"></div>') +
+    '<div class="n">' + esc(p.name) + '</div><div class="r">' + esc(p.relation) + "</div></button>").join("") + "</div>";
+  openPanel(t("familyIntro"), html);
+  $("panelBody").querySelectorAll(".person").forEach(el => el.onclick = () => {
+    const p = data.family.find(x => x.id === el.dataset.id);
+    say(t("isYour", { name: p.name, relation: p.relation }) + (p.note ? ". " + p.note : ""));
+  });
+  say(t("familyIntro"));
+}
+
+function openWorries() {
+  const html = '<div class="list">' + visitTitles().map(v => '<button class="item" data-visit="' + esc(v) + '">' + esc(t("visitAsk", { title: v })) + "</button>").join("") +
+    data.worries.map(w => '<button class="item" data-id="' + w.id + '">' + esc(w.question) + "</button>").join("") + "</div>" +
+    '<p class="answer" id="worryAnswer"></p>';
+  openPanel(t("worryIntro"), html);
+  $("panelBody").querySelectorAll("[data-visit]").forEach(el => el.onclick = () => {
+    const a = visitStatus(el.dataset.visit);
+    $("worryAnswer").textContent = a;
+    say(a);
+  });
+  $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => {
+    const w = data.worries.find(x => x.id === el.dataset.id);
+    $("worryAnswer").textContent = w.answer;
+    say(w.answer);
+  });
+  speak(t("worryIntro"));
+}
+
+let recognition = null, talkHistory = [];
+function openTalk() {
+  talkHistory = [];
+  const html = '<div class="talk-row"><input id="talkInput" placeholder="' + esc(t("typeHere")) + '">' +
+    '<button class="big" id="talkMic" aria-label="Mikrofon">🎤</button><button class="big accent" id="talkSend">' + esc(t("send")) + "</button></div>" +
+    '<p class="answer" id="talkAnswer">' + esc(t("talkIntro")) + "</p>";
+  openPanel(t("btnTalk", { persona: personaName() }), html);
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) $("talkMic").classList.add("hidden");
+  $("talkMic").onclick = () => {
+    recognition = new Rec();
+    recognition.lang = locale();
+    recognition.interimResults = false;
+    recognition.onresult = ev => { $("talkInput").value = ev.results[0][0].transcript; ask(); };
+    $("talkAnswer").textContent = t("listening");
+    recognition.start();
+  };
+  $("talkSend").onclick = ask;
+  $("talkInput").onkeydown = e => { if (e.key === "Enter") ask(); };
+  speak(t("talkIntro"));
+
+  async function ask() {
+    const q = $("talkInput").value.trim();
+    if (!q) return;
+    $("talkInput").value = "";
+    $("talkAnswer").textContent = t("thinking");
+    const answer = await answerQuestion(q);
+    $("talkAnswer").textContent = answer;
+    say(answer);
+  }
+}
+
+function localAnswer(q) {
+  const s = q.toLowerCase();
+  const words = s.split(/\W+/u).filter(w => w.length > 3);
+  let best = null, bestScore = 0;
+  for (const w of data.worries) {
+    const score = words.filter(x => w.question.toLowerCase().includes(x)).length;
+    if (score > bestScore) { best = w; bestScore = score; }
+  }
+  const visit = visitTitles().find(v => v.split(/\s+/).some(x => (x.length > 3 || /^[A-ZÄÖÜ]{2,}$/.test(x)) && s.includes(x.toLowerCase())));
+  if (visit && (bestScore < 2)) return visitStatus(visit);
+  if (best) return best.answer;
+  if (/(tag|datum|uhr|zeit|heute|day|date|time|today)/.test(s)) return orientationSentence() + " " + homeSentence();
+  if (/(wo bin|zuhause|zu hause|where am i|home)/.test(s)) return homeSentence();
+  const p = data.family.find(f => s.includes(f.name.toLowerCase().split(" ")[0]));
+  if (p) return t("isYour", { name: p.name, relation: p.relation }) + (p.note ? ". " + p.note : "");
+  return null;
+}
+
+function contextForAi() {
+  const d = new Date();
+  return [
+    "Person: " + JSON.stringify(data.profile),
+    "Jetzt: " + orientationSentence(d),
+    "Familie: " + JSON.stringify(data.family.map(({ name, relation, note }) => ({ name, relation, note }))),
+    "Besuche jetzt: " + visitTitles().map(v => visitStatus(v, d)).join(" | "),
+    "Heute: " + JSON.stringify(todaysEntries(d).map(({ title, from, to, say }) => ({ title, from, to, say }))),
+    "Wiederkehrende Sorgen und die Antworten, die die Familie dafür festgelegt hat: " + JSON.stringify(data.worries.map(({ question, answer }) => ({ question, answer })))
+  ].join("\n");
+}
+
+async function answerQuestion(q) {
+  const local = localAnswer(q);
+  if (!aiConfigured(data.ai)) return local || t("noAi");
+  const system =
+    "Du bist " + personaName() + ", ein ruhiger, warmherziger Begleiter auf einem Tablet für einen Menschen mit Demenz. " +
+    "Antworte in der Sprache " + (pack ? pack.name : "Deutsch") + ", in höchstens drei kurzen, einfachen Sätzen. " +
+    "Duze die Person und sprich sie mit ihrem Rufnamen an, wenn es passt. Widersprich nie schroff, beruhige, gib Orientierung. " +
+    "Wenn eine Frage zu einer hinterlegten Sorge passt, verwende genau die festgelegte Antwort der Familie. " +
+    "Fragt die Person, ob jemand schon da war oder noch kommt, nenne die aktuelle Uhrzeit und das Zeitfenster aus dem Tagesplan. " +
+    "Erfinde keine Fakten über Familie, Termine oder Gesundheit. Wenn du etwas nicht weißt, sag freundlich, dass ein Angehöriger helfen kann. " +
+    "Gib keine medizinischen Ratschläge.\n\n" + contextForAi();
+  talkHistory.push({ role: "user", content: q });
+  try {
+    const a = await aiChat(data.ai, system, talkHistory.slice(-8), { effort: "low", maxTokens: 2000 });
+    talkHistory.push({ role: "assistant", content: a });
+    return a || local || t("noAi");
+  } catch (e) {
+    talkHistory.pop();
+    return local || t("noAi");
+  }
+}
+
+/* ---------- PIN + Admin ---------- */
+
+function askPin() {
+  $("pinInput").value = ""; $("pinErr").textContent = "";
+  $("pin").classList.remove("hidden");
+  setTimeout(() => $("pinInput").focus(), 50);
+}
+$("pinOk").onclick = () => {
+  if ($("pinInput").value === String(data.pin)) { $("pin").classList.add("hidden"); openAdmin(); }
+  else $("pinErr").textContent = t("wrongPin");
+};
+$("pinCancel").onclick = () => $("pin").classList.add("hidden");
+$("pinInput").onkeydown = e => { if (e.key === "Enter") $("pinOk").click(); };
+
+// Long-press the avatar (1.5 s) to open settings
+(() => {
+  let timer = null;
+  const el = $("avatarBtn");
+  const start = () => { timer = setTimeout(askPin, 1500); };
+  const end = () => clearTimeout(timer);
+  el.addEventListener("touchstart", start, { passive: true }); el.addEventListener("touchend", end);
+  el.addEventListener("mousedown", start); el.addEventListener("mouseup", end); el.addEventListener("mouseleave", end);
+})();
+
+const ADMIN_TABS = [
+  ["family", "Familie"], ["schedule", "Tagesplan"], ["worries", "Sorgen"], ["person", "Person"], ["helper", "Helfer & Stimme"],
+  ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["ai", "KI"], ["backup", "Sichern"]
+];
+let adminTab = "family";
+
+function openAdmin() {
+  $("admin").classList.remove("hidden");
+  $("home").classList.add("hidden");
+  $("panel").classList.add("hidden");
+  renderAdmin();
+}
+$("adminClose").onclick = () => {
+  $("admin").classList.add("hidden");
+  $("home").classList.remove("hidden");
+  renderAvatars(); renderHome(); startCamera();
+};
+
+function renderAdmin() {
+  $("adminTabs").innerHTML = ADMIN_TABS.map(([k, l]) => '<button data-k="' + k + '" class="' + (k === adminTab ? "on" : "") + '">' + l + "</button>").join("");
+  $("adminTabs").querySelectorAll("button").forEach(b => b.onclick = () => { adminTab = b.dataset.k; renderAdmin(); });
+  const body = $("adminBody");
+  body.innerHTML = "";
+  ({ person: adminPerson, helper: adminHelper, family: adminFamily, schedule: adminSchedule, worries: adminWorries,
+     behaviour: adminBehaviour, ai: adminAi, interview: adminInterview, backup: adminBackup })[adminTab](body);
+  // Rarely needed settings go under "Mehr Optionen"
+  const adv = [...body.children].filter(c => c.dataset && c.dataset.adv);
+  if (adv.length) {
+    const d = document.createElement("details");
+    d.innerHTML = "<summary>Mehr Optionen</summary>";
+    adv.forEach(a => d.appendChild(a));
+    body.appendChild(d);
+  }
+}
+
+function field(label, value, onChange, opts = {}) {
+  const wrap = document.createElement("div");
+  const id = "f" + uid();
+  let input;
+  if (opts.type === "textarea") input = document.createElement("textarea");
+  else if (opts.options) {
+    input = document.createElement("select");
+    input.innerHTML = opts.options.map(([v, l]) => '<option value="' + esc(v) + '">' + esc(l) + "</option>").join("");
+  } else { input = document.createElement("input"); input.type = opts.type || "text"; }
+  input.id = id;
+  if (opts.type === "checkbox") input.checked = !!value; else input.value = value ?? "";
+  if (opts.placeholder) input.placeholder = opts.placeholder;
+  input.onchange = () => { onChange(opts.type === "checkbox" ? input.checked : input.value); save(); toast(t("saved")); };
+  wrap.innerHTML = '<label for="' + id + '">' + esc(label) + "</label>";
+  wrap.appendChild(input);
+  if (opts.hint) wrap.insertAdjacentHTML("beforeend", '<p class="hint">' + esc(opts.hint) + "</p>");
+  if (opts.advanced) wrap.dataset.adv = "1";
+  return wrap;
+}
+function buttons(...list) {
+  const d = document.createElement("div"); d.className = "btns";
+  for (const [label, fn, cls] of list) { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; d.appendChild(b); }
+  return d;
+}
+function card(...children) { const c = document.createElement("div"); c.className = "card"; children.forEach(ch => c.appendChild(ch)); return c; }
+
+function adminPerson(el) {
+  const p = data.profile;
+  el.append(
+    field("Vollständiger Name", p.name, v => p.name = v),
+    field("Rufname (so wird die Person angesprochen)", p.callName, v => p.callName = v),
+    field("Geburtsjahr", p.birthYear, v => p.birthYear = v, { type: "number", advanced: true }),
+    field("Ort", p.city, v => p.city = v, { hint: "Wird gesagt: „Du bist zu Hause in …“" }),
+    field("Adresse", p.address, v => p.address = v, { advanced: true }),
+    field("Über die Person (Beruf früher, Hobbys, Lieblingsthemen)", p.about, v => p.about = v, { type: "textarea", hint: "Hilft der KI, persönlich und passend zu antworten." }),
+    field("Admin-PIN", data.pin, v => data.pin = v, { hint: "Bitte die Standard-PIN 1234 ändern. Einstellungen öffnen: Bild oben links 2 Sekunden gedrückt halten." })
+  );
+}
+
+function adminHelper(el) {
+  el.append(
+    field("Helfer", data.persona, v => { data.persona = v; renderAvatars(); }, { options: [["nora", "Nora (weiblich)"], ["aron", "Aron (männlich)"]] }),
+    field("Eigener Name für den Helfer (optional)", data.personaName, v => data.personaName = v, { placeholder: personaName(), advanced: true })
+  );
+  const photo = document.createElement("div");
+  photo.dataset.adv = "1";
+  photo.innerHTML = '<label>Eigenes Bild für den Helfer (optional)</label><input type="file" accept="image/*">';
+  photo.querySelector("input").onchange = async ev => { data.personaPhoto = await resizeImage(ev.target.files[0], 300); save(); renderAvatars(); toast(t("saved")); };
+  const rmPhoto = buttons(["Bild entfernen", () => { data.personaPhoto = ""; save(); renderAvatars(); }]); rmPhoto.dataset.adv = "1";
+  el.append(photo, rmPhoto);
+
+  const langs = [["de", "Deutsch"], ["en", "English"], ...Object.values(data.customPacks).map(p => [p.code, p.name + " (geladen)"])];
+  el.append(field("Sprache", data.lang, async v => { data.lang = v; await loadPack(v); renderAdmin(); }, { options: langs }));
+
+  const voices = ("speechSynthesis" in window ? speechSynthesis.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith(locale().slice(0, 2)));
+  el.append(field("Stimme für " + personaName(), data.voices[data.persona], v => data.voices[data.persona] = v,
+    { options: [["", "Automatisch"], ...voices.map(v => [v.name, v.name + " (" + v.lang + ")"])], hint: "Weitere Stimmen: iPad Einstellungen > Bedienungshilfen > Gesprochene Inhalte > Stimmen." }));
+  const tts = data.tts;
+  el.insertAdjacentHTML("beforeend", '<h3>Natürliche Stimme</h3><p class="hint">Die Gerätestimme ist kostenlos, klingt aber oft blechern. Mit einem Sprachdienst klingt der Helfer natürlich. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Fällt der Dienst aus, spricht die Gerätestimme.</p>');
+  el.append(field("Sprachdienst", tts.provider, v => { tts.provider = v; tts.voices = { nora: "", aron: "" }; save(); renderAdmin(); },
+    { options: Object.entries(TTS_PRESETS).map(([k, p]) => [k, p.label]) }));
+  if (tts.provider !== "device") {
+    const preset = TTS_PRESETS[tts.provider];
+    el.append(
+      field("API-Schlüssel für den Sprachdienst", tts.apiKey, v => tts.apiKey = v, { type: "password",
+        hint: tts.provider === "google" ? "Google Cloud Konsole: Text-to-Speech API aktivieren, dann unter APIs & Dienste > Anmeldedaten einen API-Schlüssel anlegen und auf die Text-to-Speech API beschränken." : "platform.openai.com > API keys." }),
+      field("Stimme für Nora", tts.voices.nora, v => tts.voices.nora = v, { options: [["", "Standard (" + preset.voices.nora[0] + ")"], ...preset.voices.nora.map(x => [x, x])] }),
+      field("Stimme für Aron", tts.voices.aron, v => tts.voices.aron = v, { options: [["", "Standard (" + preset.voices.aron[0] + ")"], ...preset.voices.aron.map(x => [x, x])] })
+    );
+    if (tts.provider === "openai") el.append(field("Sprechweise (Anweisung an die Stimme)", tts.instructions, v => tts.instructions = v, { type: "textarea", placeholder: "Sprich warm, ruhig, deutlich und etwas langsamer als normal …" }));
+    const out = document.createElement("p"); out.className = "hint";
+    el.append(buttons(["Stimme testen", async () => {
+      speechReady = true; out.textContent = "Erzeuge …";
+      try {
+        const blob = await ttsAudio(tts, "Hallo" + (callName() ? " " + callName() : "") + ", ich bin " + personaName() + ". Schön, dass du da bist.", { persona: data.persona, langCode: locale(), rate: data.settings.speechRate });
+        player.src = URL.createObjectURL(blob); await player.play(); out.textContent = "OK";
+      } catch (e) { out.textContent = "Fehler: " + e.message; }
+    }], ["Gespeicherte Sätze löschen", async () => { await ttsDb.clear(); toast("Gelöscht"); }]), out);
+  }
+  el.append(field("Sprechtempo", data.settings.speechRate, v => data.settings.speechRate = v, { options: [["0.75", "Langsam"], ["0.9", "Ruhig"], ["1", "Normal"]] }));
+  el.append(buttons(["Probe hören", () => { speechReady = true; speak(t(greetingWord(new Date().getHours())) + (callName() ? ", " + callName() : "") + ". Ich bin " + personaName() + "."); }]));
+
+  const lp = document.createElement("div");
+  lp.dataset.adv = "1";
+  lp.innerHTML = '<label>Sprachpaket laden (.json)</label><input type="file" accept=".json,application/json"><p class="hint">Ein Sprachpaket ist eine Datei wie lang/de.json mit übersetzten Texten. So kann jede Muttersprache ergänzt werden.</p>';
+  lp.querySelector("input").onchange = async ev => {
+    try {
+      const p = JSON.parse(await ev.target.files[0].text());
+      if (!p.code || !p.texts) throw new Error("code/texts fehlen");
+      data.customPacks[p.code] = p; save(); toast("Sprachpaket " + p.name + " geladen"); renderAdmin();
+    } catch (e) { toast("Ungültiges Sprachpaket: " + e.message); }
+  };
+  el.append(lp);
+}
+
+function adminFamily(el) {
+  for (const p of data.family) {
+    const img = document.createElement("div");
+    img.innerHTML = (p.photo ? '<img class="thumb" src="' + p.photo + '">' : "") + '<label>Foto</label><input type="file" accept="image/*">';
+    img.querySelector("input").onchange = async ev => { p.photo = await resizeImage(ev.target.files[0], 480); save(); renderAdmin(); };
+    el.append(card(
+      field("Name", p.name, v => p.name = v),
+      field("Beziehung (z. B. dein Sohn, deine Enkelin)", p.relation, v => p.relation = v),
+      field("Notiz (z. B. wohnt in Köln, kommt sonntags)", p.note, v => p.note = v),
+      img,
+      buttons([t("remove"), () => { data.family = data.family.filter(x => x !== p); save(); renderAdmin(); }, "danger"])
+    ));
+  }
+  el.append(buttons([t("add"), () => { data.family.push({ id: uid(), name: "", relation: "", note: "", photo: "" }); save(); renderAdmin(); }]));
+}
+
+function daysField(e) {
+  const d = document.createElement("div");
+  d.innerHTML = "<label>Wochentage</label>";
+  const box = document.createElement("div"); box.className = "days";
+  ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].forEach((n, i) => {
+    const l = document.createElement("label");
+    const c = document.createElement("input"); c.type = "checkbox"; c.checked = (e.days || []).includes(i);
+    c.onchange = () => { e.days = c.checked ? [...new Set([...(e.days || []), i])] : e.days.filter(x => x !== i); save(); };
+    l.append(c, n); box.appendChild(l);
+  });
+  d.appendChild(box);
+  return d;
+}
+
+function adminSchedule(el) {
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Termine (z. B. Tagespflege, Pflegedienst) und Hinweise (z. B. „Bitte nicht kipplüften, lieber kurz Stoßlüften“). Mit Zeitfenster („bis“) sagt der Helfer nur ungefähr, wann es passiert.</p>');
+  for (const e of data.schedule) {
+    const times = document.createElement("div"); times.className = "grid2";
+    times.append(field("Von", e.from, v => e.from = v, { type: "time" }), field("Bis (optional, Zeitfenster)", e.to, v => e.to = v, { type: "time" }));
+    const rem = document.createElement("div"); rem.className = "grid2";
+    rem.append(field("Erinnern Minuten vorher", e.remindBefore, v => e.remindBefore = v, { type: "number" }),
+      field("Wiederholen alle … Minuten (0 = nein)", e.repeatEvery, v => e.repeatEvery = v, { type: "number" }));
+    el.append(card(
+      field("Art", e.kind, v => e.kind = v, { options: [["event", "Termin"], ["visit", "Besuch"], ["hint", "Hinweis"]] }),
+      field("Titel", e.title, v => e.title = v, { hint: "Bei Besuchen so, wie man es im Satz sagt, z. B. „die AWO“. Dann kann die Person fragen: „Kommt die AWO noch?“" }),
+      daysField(e), times, rem,
+      field("Was der Helfer sagen soll (optional)", e.say, v => e.say = v, { type: "textarea", placeholder: "z. B. Gleich kommt die AWO wegen deiner Tabletten." }),
+      buttons([t("remove"), () => { data.schedule = data.schedule.filter(x => x !== e); save(); renderAdmin(); }, "danger"])
+    ));
+  }
+  el.append(buttons([t("add"), () => { data.schedule.push({ id: uid(), kind: "event", title: "", days: [0, 1, 2, 3, 4], from: "09:00", to: "", remindBefore: 15, repeatEvery: 0, say: "" }); save(); renderAdmin(); }]));
+}
+
+function adminWorries(el) {
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Sorgen oder Fragen, die immer wieder kommen, und die ruhige Antwort, die immer gleich klingen soll.</p>');
+  for (const w of data.worries) {
+    el.append(card(
+      field("Sorge / Frage", w.question, v => w.question = v, { placeholder: "Der Boden ist voller Staub" }),
+      field("Antwort", w.answer, v => w.answer = v, { type: "textarea", placeholder: "Der Boden ist sauber. Er ist weiß lasiert, deshalb sieht er so hell aus." }),
+      buttons(["Probe hören", () => { speechReady = true; speak(w.answer); }], [t("remove"), () => { data.worries = data.worries.filter(x => x !== w); save(); renderAdmin(); }, "danger"])
+    ));
+  }
+  el.append(buttons([t("add"), () => { data.worries.push({ id: uid(), question: "", answer: "" }); save(); renderAdmin(); }]));
+}
+
+function adminBehaviour(el) {
+  const s = data.settings;
+  el.append(
+    field("Kamera zum Erkennen von Bewegung nutzen (empfohlen)", s.camera, v => s.camera = v, { type: "checkbox", hint: "Die Kamera erkennt nur Bewegung. Es wird nichts aufgenommen oder gespeichert. Ohne Kamera weckt eine Berührung den Bildschirm." }),
+    field("Empfindlichkeit (1 = wenig, 30 = sehr empfindlich)", s.sensitivity, v => s.sensitivity = v, { type: "number", advanced: true }),
+    field("Begrüßen höchstens alle … Minuten", s.greetEveryMin, v => s.greetEveryMin = v, { type: "number", hint: "z. B. 60: Bei Bewegung höchstens einmal pro Stunde ansprechen." }),
+    field("„Brauchst du etwas?“ höchstens alle … Minuten (0 = nie)", s.askEveryMin, v => s.askEveryMin = v, { type: "number" }),
+    field("Bildschirm dimmen nach … Minuten ohne Bewegung", s.sleepAfterMin, v => s.sleepAfterMin = v, { type: "number", advanced: true }),
+    field("Nachtruhe von", s.nightFrom, v => s.nightFrom = v, { type: "time", advanced: true }),
+    field("Nachtruhe bis", s.nightTo, v => s.nightTo = v, { type: "time", advanced: true }),
+    field("Was nachts gesagt wird", s.nightMessage, v => s.nightMessage = v, { type: "textarea", advanced: true })
+  );
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Tipp: Damit die App nicht verlassen werden kann, auf dem iPad „Geführter Zugriff“ einschalten (Einstellungen > Bedienungshilfen > Geführter Zugriff) und dann dreimal die Seitentaste drücken.</p>');
+}
+
+function adminAi(el) {
+  const ai = data.ai;
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Optional. Ohne KI funktionieren Uhr, Tagesplan, Familie und Sorgen trotzdem. Mit KI kann die Person frei Fragen stellen und die Einrichtung im Gespräch funktioniert. Der Schlüssel bleibt nur auf diesem Gerät.</p>');
+  el.append(
+    field("Anbieter", ai.provider, v => {
+      ai.provider = v;
+      const p = AI_PRESETS[v];
+      if (p) { ai.model = p.model; ai.baseUrl = p.baseUrl; }
+      save(); renderAdmin();
+    }, { options: [["", "Keine KI"], ...Object.entries(AI_PRESETS).map(([k, p]) => [k, p.label])] })
+  );
+  if (!ai.provider) return;
+  el.append(
+    field("Modell", ai.model, v => ai.model = v, { hint: "Modellname des Anbieters, frei änderbar." }),
+    field("API-Schlüssel", ai.apiKey, v => ai.apiKey = v, { type: "password" }),
+    field("Adresse (nur ändern, wenn nötig)", ai.baseUrl, v => ai.baseUrl = v, { advanced: true })
+  );
+  const out = document.createElement("p"); out.className = "hint";
+  el.append(buttons(["Verbindung testen", async () => {
+    out.textContent = "Teste …";
+    try { out.textContent = "OK: " + await aiChat(ai, "Antworte mit genau einem kurzen Satz auf Deutsch.", [{ role: "user", content: "Sag Hallo." }], { maxTokens: 1000 }); }
+    catch (e) { out.textContent = "Fehler: " + e.message; }
+  }]), out);
+}
+
+function adminInterview(el) {
+  el.insertAdjacentHTML("beforeend",
+    '<p class="hint">Setzt euch mit dem Tablet an den Tisch und erzählt: wer zur Familie gehört, wie der Tag abläuft, welche Termine es gibt, welche Sorgen immer wieder kommen. ' +
+    "Danach macht die KI daraus Vorschläge, die ihr einzeln bestätigt. Die Aufnahme wird nicht gespeichert, nur der Text unten.</p>");
+  const ta = document.createElement("textarea");
+  ta.style.minHeight = "220px";
+  ta.placeholder = "Hier erscheint das Gespräch. Ihr könnt auch mit dem Mikrofon der Tastatur diktieren oder tippen.";
+  ta.value = sessionStorage.getItem("interview") || "";
+  ta.oninput = () => sessionStorage.setItem("interview", ta.value);
+  const status = document.createElement("p"); status.className = "hint";
+  const results = document.createElement("div");
+  let rec = null;
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  el.append(ta, buttons(
+    ...(Rec ? [["Zuhören starten", () => {
+      if (rec) return;
+      rec = new Rec(); rec.lang = locale(); rec.continuous = true; rec.interimResults = false;
+      rec.onresult = ev => { for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) ta.value += (ta.value ? " " : "") + ev.results[i][0].transcript; ta.oninput(); };
+      rec.onend = () => { if (rec) try { rec.start(); } catch (e) {} };
+      rec.start(); status.textContent = personaName() + " hört zu …";
+    }], ["Zuhören beenden", () => { const r = rec; rec = null; if (r) r.stop(); status.textContent = "Beendet."; }]] : []),
+    ["Auswerten", async () => {
+      if (!aiConfigured(data.ai)) { status.textContent = "Dafür bitte zuerst unter „KI-Modell“ einen Anbieter einrichten."; return; }
+      if (!ta.value.trim()) return;
+      status.textContent = "Werte aus …";
+      try { showProposals(results, await extractFromConversation(ta.value)); status.textContent = "Bitte prüfen und auswählen, was übernommen werden soll."; }
+      catch (e) { status.textContent = "Fehler: " + e.message; }
+    }]
+  ), status, results);
+}
+
+async function extractFromConversation(text) {
+  const system =
+    "Du hilfst Angehörigen, eine Begleit-App für einen Menschen mit Demenz einzurichten. Du bekommst ein Gesprächsprotokoll. " +
+    "Ziehe nur Fakten heraus, die ausdrücklich genannt werden. Erfinde nichts. Antworte nur mit einem JSON-Objekt dieser Form:\n" +
+    '{"profile":{"name":"","callName":"","birthYear":"","city":"","address":"","about":""},' +
+    '"family":[{"name":"","relation":"aus Sicht der Person, z. B. dein Sohn","note":""}],' +
+    '"schedule":[{"kind":"event|visit|hint","title":"","days":[0-6, Montag=0],"from":"HH:MM","to":"HH:MM oder leer","remindBefore":15,"repeatEvery":0,"say":"freundlicher Satz in Du-Form"}],' +
+    '"worries":[{"question":"","answer":"ruhige, freundliche Antwort in Du-Form"}]}\n' +
+    "Lass Felder leer oder Listen leer, wenn nichts genannt wurde.\n\nBisher bekannt: " + contextForAi();
+  const answer = await aiChat(data.ai, system, [{ role: "user", content: text }], { effort: "medium", maxTokens: 16000 });
+  return aiParseJson(answer);
+}
+
+function showProposals(el, p) {
+  el.innerHTML = "";
+  const items = [];
+  const add = (label, apply) => {
+    const c = document.createElement("label"); c.className = "card proposal";
+    const box = document.createElement("input"); box.type = "checkbox"; box.checked = true; box.style.width = "auto";
+    c.append(box, " " + label); el.appendChild(c); items.push({ box, apply });
+  };
+  for (const [k, v] of Object.entries(p.profile || {})) if (v) add("Person – " + k + ": " + v, () => data.profile[k] = v);
+  for (const f of p.family || []) if (f.name) add("Familie: " + f.name + " (" + f.relation + ")" + (f.note ? " – " + f.note : ""), () => data.family.push({ id: uid(), photo: "", ...f }));
+  for (const s of p.schedule || []) if (s.title) add("Tagesplan: " + s.title + ", " + (s.days || []).map(i => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][i]).join(" ") + " " + s.from + (s.to ? "–" + s.to : ""), () => data.schedule.push({ id: uid(), remindBefore: 15, repeatEvery: 0, say: "", to: "", ...s }));
+  for (const w of p.worries || []) if (w.question) add("Sorge: „" + w.question + "“ → „" + w.answer + "“", () => data.worries.push({ id: uid(), ...w }));
+  if (!items.length) { el.textContent = "Keine neuen Angaben gefunden."; return; }
+  el.append(buttons(["Ausgewählte übernehmen", () => {
+    items.filter(i => i.box.checked).forEach(i => i.apply());
+    save(); toast("Übernommen"); sessionStorage.removeItem("interview"); renderAdmin();
+  }]));
+}
+
+function adminBackup(el) {
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Alle Einstellungen als Datei sichern oder auf ein anderes Tablet übertragen. Die Datei enthält persönliche Daten und den API-Schlüssel: bitte sicher aufbewahren.</p>');
+  const imp = document.createElement("div");
+  imp.innerHTML = "<label>Sicherung laden</label><input type=\"file\" accept=\".json,application/json\">";
+  imp.querySelector("input").onchange = async ev => {
+    try { data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang); toast("Geladen"); renderAdmin(); }
+    catch (e) { toast("Datei ungültig"); }
+  };
+  el.append(buttons(["Sicherung herunterladen", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    a.download = "nora-aron-sicherung-" + todayKey() + ".json"; a.click();
+  }]), imp, buttons(["Alles zurücksetzen", () => { if (prompt("Zum Zurücksetzen LÖSCHEN eintippen") === "LÖSCHEN") { localStorage.removeItem(STORE_KEY); location.reload(); } }, "danger"]));
+}
+
+/* ---------- Utils ---------- */
+
+function resizeImage(file, max) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject();
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+function toast(msg) {
+  const d = document.createElement("div"); d.className = "toast"; d.textContent = msg;
+  document.body.appendChild(d); setTimeout(() => d.remove(), 2200);
+}
+
+/* ---------- Start ---------- */
+
+$("btnToday").onclick = openToday;
+$("btnFamily").onclick = openFamily;
+$("btnWorry").onclick = openWorries;
+$("btnTalk").onclick = openTalk;
+$("panelBack").onclick = closePanel;
+
+["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => {
+  const wasSleeping = sleeping;
+  wake();
+  if (wasSleeping && Date.now() - lastGreet >= (Number(data.settings.greetEveryMin) || 0) * 60000) { lastGreet = Date.now(); greet(); }
+}, true));
+
+$("start").onclick = () => {
+  speechReady = true;
+  unlockAudio();
+  $("start").classList.add("hidden");
+  keepScreenOn();
+  if (!data.profile.name && !data.profile.callName) return openWizard();
+  startCamera();
+  lastGreet = Date.now();
+  greet();
+};
+
+/* ---------- First-run wizard: one question per screen ---------- */
+
+function openWizard() {
+  const w = $("wizard");
+  w.classList.remove("hidden");
+  const draft = { callName: "", name: "", persona: data.persona, city: "", family: [], pin: "" };
+  const steps = [
+    () => step("Wie heißt die Person, die Nora oder Aron begleiten soll?",
+      '<input id="wzCall" placeholder="Rufname, z. B. Elvira" autocomplete="off"><input id="wzName" placeholder="Nachname (optional)" autocomplete="off">' +
+      '<p class="wz-small">Schon eine Sicherung? <label class="linkish">Datei laden<input id="wzImport" type="file" accept=".json,application/json" hidden></label></p>',
+      () => { draft.callName = $("wzCall").value.trim(); draft.name = (draft.callName + " " + $("wzName").value.trim()).trim(); return !!draft.callName; },
+      () => { $("wzImport").onchange = async ev => {
+        try { data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang); finish(true); }
+        catch (e) { toast("Datei ungültig"); } }; }),
+    () => step("Wer soll " + draft.callName + " begleiten?",
+      '<div class="wz-choice"><button data-p="nora"><div class="avatar big" data-wzav="nora"></div>Nora</button><button data-p="aron"><div class="avatar big" data-wzav="aron"></div>Aron</button></div>',
+      () => true,
+      () => {
+        const keep = data.persona;
+        w.querySelectorAll("[data-wzav]").forEach(el => { data.persona = el.dataset.wzav; el.innerHTML = avatarSvg(); });
+        data.persona = keep;
+        w.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { draft.persona = b.dataset.p; next(); });
+      }, true),
+    () => step("Wo wohnt " + draft.callName + "?", '<input id="wzCity" placeholder="Ort, z. B. Köln" autocomplete="off">',
+      () => { draft.city = $("wzCity").value.trim(); return true; }),
+    () => step("Wer gehört zur Familie?",
+      '<div id="wzFam"></div><div class="grid2"><input id="wzFName" placeholder="Name, z. B. Jobby"><input id="wzFRel" placeholder="z. B. dein Schwiegersohn"></div>' +
+      '<label class="wz-photo">Foto (optional)<input id="wzFPhoto" type="file" accept="image/*"></label><button id="wzFAdd">+ Person hinzufügen</button>',
+      () => { addFam(); return true; },
+      () => { renderFam(); $("wzFAdd").onclick = () => { addFam(); renderFam(); }; }),
+    () => step("Wähle eine PIN für die Einstellungen", '<input id="wzPin" inputmode="numeric" maxlength="8" placeholder="4 Ziffern">' +
+      '<p class="wz-small">Mit der PIN kommen nur Angehörige in die Einstellungen: Bild oben links 2 Sekunden gedrückt halten.</p>',
+      () => { draft.pin = $("wzPin").value.trim(); return draft.pin.length >= 4; }),
+    () => step("Fertig!", '<p class="wz-small">Termine, Besuche, Sorgen und eine natürliche Stimme kannst du jederzeit in den Einstellungen ergänzen. Am einfachsten: „Im Gespräch einrichten“.</p>',
+      () => { finish(false); return false; }, null, false, "Los geht’s")
+  ];
+  let i = 0;
+  let pendingPhoto = null;
+  function addFam() {
+    const name = $("wzFName") && $("wzFName").value.trim();
+    if (!name) return;
+    draft.family.push({ id: uid(), name, relation: $("wzFRel").value.trim(), note: "", photo: pendingPhoto || "" });
+    pendingPhoto = null; $("wzFName").value = ""; $("wzFRel").value = ""; $("wzFPhoto").value = "";
+  }
+  function renderFam() {
+    $("wzFam").innerHTML = draft.family.map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + "</div>").join("");
+    $("wzFPhoto").onchange = async ev => { pendingPhoto = await resizeImage(ev.target.files[0], 480).catch(() => null); };
+  }
+  function step(title, html, ok, after, noNext, nextLabel) {
+    w.innerHTML = '<div class="wz-box"><p class="wz-count">' + (i + 1) + " / " + steps.length + '</p><h2>' + esc(title) + "</h2>" + html +
+      '<div class="wz-nav">' + (i > 0 ? '<button id="wzBack">Zurück</button>' : "<span></span>") +
+      (noNext ? "" : '<button class="accent" id="wzNext">' + esc(nextLabel || "Weiter") + "</button>") + "</div></div>";
+    w._ok = ok;
+    if ($("wzBack")) $("wzBack").onclick = () => { i--; steps[i](); };
+    if ($("wzNext")) $("wzNext").onclick = next;
+    const first = w.querySelector("input:not([type=file])"); if (first) setTimeout(() => first.focus(), 50);
+    if (after) after();
+  }
+  function next() { if (w._ok && !w._ok()) return; i++; if (i < steps.length) steps[i](); }
+  function finish(imported) {
+    if (!imported) {
+      data.profile.callName = draft.callName; data.profile.name = draft.name; data.profile.city = draft.city;
+      data.persona = draft.persona; data.family.push(...draft.family); if (draft.pin) data.pin = draft.pin;
+      save();
+    }
+    w.classList.add("hidden");
+    renderAvatars(); renderHome(); startCamera();
+    lastGreet = Date.now(); greet();
+  }
+  steps[0]();
+}
+
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepScreenOn(); });
+
+setInterval(() => {
+  renderHome();
+  checkReminders();
+  if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000 && $("admin").classList.contains("hidden")) goSleep();
+}, 15000);
+
+(async () => {
+  await loadPack(data.lang);
+  renderAvatars();
+  renderHome();
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = () => {};
+})();

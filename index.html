@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#f6f1e9">
+<title>Nora & Aron</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Start overlay: one tap unlocks speech and audio on iPad -->
+<div id="start" class="overlay start">
+  <div class="avatar big" data-avatar></div>
+  <p data-t="tapToStart"></p>
+</div>
+
+<!-- First-run wizard -->
+<section id="wizard" class="overlay wizard hidden"></section>
+
+<!-- Sleep overlay: dimmed clock when nobody is around -->
+<div id="sleep" class="overlay sleep hidden">
+  <div class="sleep-time" id="sleepTime"></div>
+  <div class="sleep-day" id="sleepDay"></div>
+</div>
+
+<main id="home" class="screen">
+  <header class="top">
+    <div class="avatar" data-avatar id="avatarBtn" title="Einstellungen: lange drücken"></div>
+    <div class="bubble" id="bubble"></div>
+  </header>
+
+  <section class="clock">
+    <div class="weekday" id="weekday"></div>
+    <div class="date" id="date"></div>
+    <div class="time" id="time"></div>
+    <div class="greeting" id="greeting"></div>
+    <div class="place" id="place"></div>
+  </section>
+
+  <section class="next" id="nextBox"></section>
+
+  <nav class="actions">
+    <button class="big" id="btnToday" data-t="btnToday"></button>
+    <button class="big" id="btnFamily" data-t="btnFamily"></button>
+    <button class="big" id="btnWorry" data-t="btnWorry"></button>
+    <button class="big accent" id="btnTalk"></button>
+  </nav>
+</main>
+
+<!-- Panels for the person -->
+<section id="panel" class="screen panel hidden">
+  <h2 id="panelTitle"></h2>
+  <div id="panelBody"></div>
+  <button class="big back" id="panelBack" data-t="btnBack"></button>
+</section>
+
+<!-- Ask "Do you need anything?" -->
+<div id="ask" class="overlay ask hidden">
+  <div class="avatar big" data-avatar></div>
+  <p class="ask-q" data-t="needSomething"></p>
+  <div class="ask-buttons" id="askButtons"></div>
+</div>
+
+<!-- Admin area -->
+<section id="admin" class="screen admin hidden">
+  <div class="admin-head">
+    <h2 data-t="admin"></h2>
+    <button id="adminClose" data-t="close"></button>
+  </div>
+  <div class="tabs" id="adminTabs"></div>
+  <div id="adminBody"></div>
+</section>
+
+<!-- PIN dialog -->
+<div id="pin" class="overlay pin hidden">
+  <p data-t="pinPrompt"></p>
+  <input id="pinInput" type="password" inputmode="numeric" autocomplete="off">
+  <div class="row">
+    <button id="pinOk">OK</button>
+    <button id="pinCancel" data-t="close"></button>
+  </div>
+  <p class="err" id="pinErr"></p>
+</div>
+
+<video id="cam" playsinline muted hidden></video>
+<canvas id="camCanvas" width="64" height="48" hidden></canvas>
+
+<script src="ai.js"></script>
+<script src="tts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
