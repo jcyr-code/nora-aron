@@ -69,7 +69,14 @@
     "stop": "Stop",
     "nextPhoto": "Next photo",
     "niceEmpty": "Nothing here yet. Your family can leave messages, photos and music for you.",
-    "niceLinks": "Videos and more"
+    "niceLinks": "Videos and more",
+    "todayIs": "Today is {weekday}, {date}.",
+    "checkinQ": "Is everything all right?",
+    "checkinOk": "Yes, all good",
+    "checkinSomething": "Something is on my mind",
+    "checkinWhat": "What is on your mind?",
+    "checkinOther": "Tell me something else",
+    "checkinBack": "All good after all"
   },
   "weekdaysShort": [
     "Mon",

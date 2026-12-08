@@ -69,7 +69,14 @@
     "stop": "Stopp",
     "nextPhoto": "Nächstes Foto",
     "niceEmpty": "Hier ist noch nichts. Deine Familie kann dir Nachrichten, Fotos und Musik hinterlegen.",
-    "niceLinks": "Videos und mehr"
+    "niceLinks": "Videos und mehr",
+    "todayIs": "Heute ist {weekday}, der {date}.",
+    "checkinQ": "Ist alles in Ordnung bei dir?",
+    "checkinOk": "Ja, alles gut",
+    "checkinSomething": "Mich beschäftigt etwas",
+    "checkinWhat": "Was beschäftigt dich?",
+    "checkinOther": "Etwas anderes erzählen",
+    "checkinBack": "Doch alles gut"
   },
   "weekdaysShort": [
     "Mo",

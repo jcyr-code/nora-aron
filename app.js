@@ -30,6 +30,8 @@ const DEFAULT_DATA = {
     speechRate: 0.9,
     fontScale: 1
   },
+  checkin: { on: false, everyMin: 60, from: "09:00", to: "19:00", onlyPresent: true },
+  log: [],
   ai: { provider: "", model: "", apiKey: "", baseUrl: "" },
   tts: { provider: "device", apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
   drive: { folderUrl: "", apiKey: "", lastSync: 0, lastResult: "" },
@@ -285,6 +287,7 @@ function goSleep() {
   if (sleeping || !$("admin").classList.contains("hidden")) return;
   sleeping = true;
   closePanel();
+  checkinEnd("none");
   $("ask").classList.add("hidden");
   $("bubble").textContent = "";
   $("sleep").classList.remove("hidden");
@@ -293,6 +296,7 @@ function onPresence() {
   const wasSleeping = sleeping;
   wake();
   const now = Date.now();
+  if (checkinPending && checkinDue() && screenFree()) { lastGreet = now; startCheckin(); return; }
   const greetGap = (Number(data.settings.greetEveryMin) || 0) * 60000;
   if (wasSleeping && now - lastGreet >= greetGap) {
     lastGreet = now;
@@ -340,25 +344,77 @@ async function keepScreenOn() {
 
 /* ---------- "Do you need anything?" ---------- */
 
-function showAsk() {
-  if (sleeping) return;
+function askScreen(question, options, spoken) {
   const b = $("askButtons");
   b.innerHTML = "";
-  const add = (label, fn, accent) => {
+  for (const [label, fn, accent] of options) {
     const btn = document.createElement("button");
     btn.className = "big" + (accent ? " accent" : "");
     btn.textContent = label;
     btn.onclick = () => { $("ask").classList.add("hidden"); fn(); };
     b.appendChild(btn);
-  };
-  add(t("btnToday"), openToday);
-  add(t("btnFamily"), openFamily);
-  if (data.worries.length || visitTitles().length) add(t("btnWorry"), openWorries);
-  add(t("btnNice"), openNice);
-  add(t("btnHelp"), openHelp);
-  add(t("noThanks"), () => say(t("allGood")), true);
+  }
+  document.querySelector("#ask .ask-q").textContent = question;
   $("ask").classList.remove("hidden");
-  speak(t("needSomething"));
+  if (spoken) say(spoken); else speak(question);
+}
+function showAsk() {
+  if (sleeping) return;
+  const o = [[t("btnToday"), openToday], [t("btnFamily"), openFamily]];
+  if (data.worries.length || visitTitles().length) o.push([t("btnWorry"), openWorries]);
+  o.push([t("btnNice"), openNice], [t("btnHelp"), openHelp], [t("noThanks"), () => say(t("allGood")), true]);
+  askScreen(t("needSomething"), o);
+}
+
+/* ---------- Check-in: "Is everything all right?" at a set interval, answers are logged ---------- */
+
+let lastCheckin = Date.now(), checkinPending = false, checkinOpen = false;
+
+function logEvent(type, text) {
+  data.log.push({ ts: Date.now(), type, text: text || "" });
+  if (data.log.length > 1500) data.log.splice(0, data.log.length - 1500);
+  save();
+}
+function checkinDue() {
+  const c = data.checkin;
+  if (!c.on || isNight() || !inRange(nowMin(), toMin(c.from), toMin(c.to))) return false;
+  return Date.now() - lastCheckin >= Math.max(5, Number(c.everyMin) || 60) * 60000;
+}
+// Nothing else is open, so a question does not interrupt anything.
+function screenFree() {
+  return ["admin", "wizard", "panel", "ask", "pin", "start"].every(id => !$(id) || $(id).classList.contains("hidden"));
+}
+function checkinEnd(type) {
+  if (!checkinOpen) return;
+  checkinOpen = false;
+  logEvent("checkin-" + type);
+}
+function startCheckin() {
+  checkinPending = false;
+  lastCheckin = Date.now();
+  wake();
+  checkinOpen = true;
+  const d = new Date();
+  const spoken = t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "") + ". " +
+    t("todayIs", { weekday: fmtWeekday(d), date: fmtDate(d) }) + " " + t("checkinQ");
+  askScreen(t("checkinQ"), [
+    [t("checkinOk"), () => { checkinEnd("ok"); say(t("allGood")); }, true],
+    [t("checkinSomething"), checkinWhat]
+  ], spoken);
+}
+function checkinWhat() {
+  checkinEnd("something");
+  wake();
+  const o = [];
+  for (const v of visitTitles()) o.push([t("visitAsk", { title: v }), () => { logEvent("worry", t("visitAsk", { title: v })); say(visitStatus(v)); }]);
+  for (const w of data.worries.slice(0, 6)) o.push([w.question, () => { logEvent("worry", w.question); say(w.answer); }]);
+  o.push([t("checkinOther"), openTalk], [t("checkinBack"), () => say(t("allGood")), true]);
+  askScreen(t("checkinWhat"), o);
+}
+function checkinTick() {
+  if (!checkinDue() || !screenFree()) return;
+  if (data.checkin.onlyPresent && data.settings.camera && camStream && sleeping) checkinPending = true;
+  else startCheckin();
 }
 
 /* ---------- Panels ---------- */
@@ -590,11 +646,13 @@ function openWorries() {
   openPanel(t("worryIntro"), html);
   $("panelBody").querySelectorAll("[data-visit]").forEach(el => el.onclick = () => {
     const a = visitStatus(el.dataset.visit);
+    logEvent("worry", t("visitAsk", { title: el.dataset.visit }));
     $("worryAnswer").textContent = a;
     say(a);
   });
   $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => {
     const w = data.worries.find(x => x.id === el.dataset.id);
+    logEvent("worry", w.question);
     $("worryAnswer").textContent = w.answer;
     say(w.answer);
   });
@@ -643,6 +701,7 @@ function openTalk() {
     const q = $("talkInput").value.trim();
     if (!q) return;
     $("talkInput").value = "";
+    logEvent("said", q);
     $("talkAnswer").textContent = t("thinking");
     const answer = await answerQuestion(q);
     $("talkAnswer").textContent = answer;
@@ -748,7 +807,7 @@ $("pinInput").onkeydown = e => { if (e.key === "Enter") $("pinOk").click(); };
 
 const ADMIN_TABS = [
   ["family", "Familie"], ["schedule", "Tagesplan"], ["worries", "Sorgen"], ["nice", "Schönes"], ["person", "Person"], ["helper", "Helfer & Stimme"],
-  ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["ai", "KI"], ["backup", "Sichern & Zurücksetzen"]
+  ["interview", "Im Gespräch einrichten"], ["behaviour", "Verhalten"], ["log", "Verlauf"], ["ai", "KI"], ["backup", "Sichern & Zurücksetzen"]
 ];
 let adminTab = "family";
 
@@ -770,7 +829,7 @@ function renderAdmin() {
   const body = $("adminBody");
   body.innerHTML = "";
   ({ person: adminPerson, helper: adminHelper, family: adminFamily, schedule: adminSchedule, worries: adminWorries,
-     nice: adminNice, behaviour: adminBehaviour, ai: adminAi, interview: adminInterview, backup: adminBackup })[adminTab](body);
+     nice: adminNice, behaviour: adminBehaviour, log: adminLog, ai: adminAi, interview: adminInterview, backup: adminBackup })[adminTab](body);
   // Rarely needed settings go under "Mehr Optionen"
   const adv = [...body.children].filter(c => c.dataset && c.dataset.adv);
   if (adv.length) {
@@ -956,6 +1015,11 @@ function adminBehaviour(el) {
     field("Empfindlichkeit (1 = wenig, 30 = sehr empfindlich)", s.sensitivity, v => s.sensitivity = v, { type: "number", advanced: true }),
     field("Begrüßen höchstens alle … Minuten", s.greetEveryMin, v => s.greetEveryMin = v, { type: "number", hint: "z. B. 60: Bei Bewegung höchstens einmal pro Stunde ansprechen." }),
     field("„Brauchst du etwas?“ höchstens alle … Minuten (0 = nie)", s.askEveryMin, v => s.askEveryMin = v, { type: "number" }),
+    field("Regelmäßig nachfragen, ob alles in Ordnung ist", data.checkin.on, v => data.checkin.on = v, { type: "checkbox", hint: "Sagt den Wochentag und das Datum und fragt: „Ist alles in Ordnung bei dir?“ Die Antworten stehen unter „Verlauf“." }),
+    field("Nachfragen alle … Minuten", data.checkin.everyMin, v => data.checkin.everyMin = v, { type: "number", hint: "z. B. 30 oder 60." }),
+    field("Nachfragen von", data.checkin.from, v => data.checkin.from = v, { type: "time" }),
+    field("Nachfragen bis", data.checkin.to, v => data.checkin.to = v, { type: "time" }),
+    field("Nur nachfragen, wenn jemand vor dem Tablet ist", data.checkin.onlyPresent, v => data.checkin.onlyPresent = v, { type: "checkbox", hint: "Braucht die Kamera. Die Frage wartet dann, bis sich jemand bewegt. Ohne Haken oder ohne Kamera wird pünktlich in den Raum gefragt." }),
     field("Bildschirm dimmen nach … Minuten ohne Bewegung", s.sleepAfterMin, v => s.sleepAfterMin = v, { type: "number", advanced: true }),
     field("Nachtruhe von", s.nightFrom, v => s.nightFrom = v, { type: "time", advanced: true }),
     field("Nachtruhe bis", s.nightTo, v => s.nightTo = v, { type: "time", advanced: true }),
@@ -963,6 +1027,46 @@ function adminBehaviour(el) {
   );
   el.insertAdjacentHTML("beforeend", '<p class="hint">Tipp: Damit die App nicht verlassen werden kann, auf dem iPad „Geführter Zugriff“ einschalten (Einstellungen > Bedienungshilfen > Geführter Zugriff) und dann dreimal die Seitentaste drücken.</p>');
 }
+
+const LOG_LABELS = { "checkin-ok": "Nachfrage: Alles gut", "checkin-something": "Nachfrage: Mich beschäftigt etwas", "checkin-none": "Nachfrage: keine Antwort", worry: "Sorge", said: "Gesagt oder gefragt" };
+function adminLog(el) {
+  const week = data.log.filter(e => e.ts > Date.now() - 7 * 86400000);
+  const n = type => week.filter(e => e.type === type).length;
+  const asked = n("checkin-ok") + n("checkin-something") + n("checkin-none");
+  let html = '<p class="hint">Hier steht, wie die Nachfragen beantwortet wurden und was die Person beschäftigt. Der Verlauf bleibt nur auf diesem Gerät.</p>' +
+    "<h3>Letzte 7 Tage</h3><p>" + asked + " Nachfragen: " + n("checkin-ok") + " mal alles gut, " + n("checkin-something") + " mal beschäftigt sie etwas, " + n("checkin-none") + " mal keine Antwort.</p>";
+  const counts = {};
+  week.filter(e => e.type === "worry").forEach(e => counts[e.text] = (counts[e.text] || 0) + 1);
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  if (top.length) html += "<h3>Häufigste Sorgen</h3><ul>" + top.map(([q, c]) => "<li>" + esc(q) + " (" + c + " mal)</li>").join("") + "</ul>";
+  el.insertAdjacentHTML("beforeend", html);
+  const said = week.filter(e => e.type === "said").reverse().slice(0, 15);
+  if (said.length) {
+    el.insertAdjacentHTML("beforeend", "<h3>Was gesagt oder gefragt wurde</h3>");
+    for (const e of said) {
+      const row = document.createElement("div"); row.className = "card";
+      row.innerHTML = "<p>" + esc(logTime(e.ts)) + ": „" + esc(e.text) + "“</p>";
+      row.appendChild(buttons(["Als Sorge mit fester Antwort anlegen", () => {
+        data.worries.push({ id: uid(), question: e.text, answer: "" }); save(); adminTab = "worries"; renderAdmin();
+      }]));
+      el.appendChild(row);
+    }
+  }
+  const all = data.log.slice(-80).reverse();
+  el.insertAdjacentHTML("beforeend", "<h3>Verlauf</h3>" + (all.length ? "<ul>" + all.map(e =>
+    "<li>" + esc(logTime(e.ts)) + ": " + esc(LOG_LABELS[e.type] || e.type) + (e.text ? ": " + esc(e.text) : "") + "</li>").join("") + "</ul>" : "<p>Noch keine Einträge.</p>"));
+  el.append(buttons(
+    ["Als Tabelle herunterladen", () => {
+      const csv = "Datum;Uhrzeit;Art;Text\n" + data.log.map(e => { const d = new Date(e.ts);
+        return [d.toLocaleDateString("de-DE"), fmtTime(d), LOG_LABELS[e.type] || e.type, '"' + (e.text || "").replace(/"/g, '""') + '"'].join(";"); }).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+      a.download = "nora-aron-verlauf-" + todayKey() + ".csv"; a.click();
+    }],
+    ["Verlauf löschen", () => { data.log = []; save(); renderAdmin(); }, "danger"]
+  ));
+}
+function logTime(ts) { const d = new Date(ts); return fmtWeekday(d).slice(0, 2) + " " + d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) + " " + fmtTime(d); }
 
 function adminAi(el) {
   const ai = data.ai;
@@ -1220,6 +1324,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 setInterval(() => {
   renderHome();
   checkReminders();
+  checkinTick();
   if (data.drive.folderUrl && navigator.onLine && Date.now() - (data.drive.lastSync || 0) > 3 * 3600000 && $("admin").classList.contains("hidden")) { data.drive.lastSync = Date.now(); syncDrive(); }
   if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000 && $("admin").classList.contains("hidden")) goSleep();
 }, 15000);
