@@ -82,17 +82,23 @@ const personaName = () => data.personaName || (data.persona === "aron" ? "Aron" 
 function avatarSvg() {
   if (data.personaPhoto) return '<img alt="" src="' + data.personaPhoto + '">';
   const aron = data.persona === "aron";
-  const bg = aron ? "#d9e6f2" : "#f3dfd6";
-  const hair = aron ? "#6b5a4a" : "#8a5a44";
-  const hairBack = aron ? "" : '<path d="M25 84C20 44 32 26 50 26s30 18 25 58z" fill="' + hair + '"/>';
-  const hairFront = aron
-    ? '<path d="M28 44c0-16 10-24 22-24s22 8 22 24c-4-6-10-9-22-9s-18 3-22 9z" fill="' + hair + '"/>'
-    : '<path d="M28 50c0-14 10-22 22-22s22 8 22 22c-6-8-14-11-22-11s-16 3-22 11z" fill="' + hair + '"/>';
-  return '<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="' + bg + '"/>' + hairBack +
-    '<circle cx="50" cy="52" r="22" fill="#f1c9a5"/>' + hairFront +
-    '<circle cx="42" cy="52" r="2.6" fill="#3a2f28"/><circle cx="58" cy="52" r="2.6" fill="#3a2f28"/>' +
-    '<path d="M42 61c4 4 12 4 16 0" stroke="#3a2f28" stroke-width="2.4" fill="none" stroke-linecap="round"/>' +
-    '<path d="M22 100c4-14 15-22 28-22s24 8 28 22z" fill="' + (aron ? "#2f6f62" : "#b5655a") + '"/></svg>';
+  const hair = aron ? "#5b4a3c" : "#8a4f38";
+  const [c1, c2] = aron ? ["#d7e9f7", "#a9cbe6"] : ["#ffe6d6", "#f6bfa6"];
+  const id = aron ? "avA" : "avN";
+  return '<svg viewBox="0 0 120 120"><defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient></defs>' +
+    '<rect width="120" height="120" fill="url(#' + id + ')"/>' +
+    (aron ? "" : '<path d="M27 98C17 52 33 21 60 21s43 31 33 77z" fill="' + hair + '"/>') +
+    '<path d="M16 120c3-21 21-31 44-31s41 10 44 31z" fill="' + (aron ? "#2b6f8f" : "#1f6b5c") + '"/>' +
+    '<path d="M50 76h20v15c-6 7-14 7-20 0z" fill="#e6b48e"/>' +
+    '<path d="M45 91c9 9 21 9 30 0l5 3c-11 14-29 14-40 0z" fill="#fff" opacity=".9"/>' +
+    '<circle cx="36" cy="60" r="5" fill="#f0c6a2"/><circle cx="84" cy="60" r="5" fill="#f0c6a2"/>' +
+    '<ellipse cx="60" cy="57" rx="24" ry="27" fill="#f7d3b3"/>' +
+    (aron ? '<path d="M35 53c-3-19 10-31 25-31s28 12 25 31c-5-10-13-14-25-14s-20 4-25 14z" fill="' + hair + '"/>'
+          : '<path d="M35 58c-3-21 10-35 25-35s28 14 25 35c-5-13-15-19-29-20-9 4-17 11-21 20z" fill="' + hair + '"/>') +
+    '<path d="M45 51q5-3 10 0M65 51q5-3 10 0" stroke="' + hair + '" stroke-width="2.200" fill="none" stroke-linecap="round"/>' +
+    '<circle cx="50" cy="59" r="3" fill="#33261f"/><circle cx="70" cy="59" r="3" fill="#33261f"/><circle cx="51" cy="58" r="1" fill="#fff"/><circle cx="71" cy="58" r="1" fill="#fff"/>' +
+    '<circle cx="44" cy="68" r="5" fill="#f08f7a" opacity=".4"/><circle cx="76" cy="68" r="5" fill="#f08f7a" opacity=".4"/>' +
+    '<path d="M51 70q9 8 18 0" stroke="#7a3b2e" stroke-width="2.800" fill="none" stroke-linecap="round"/></svg>';
 }
 function renderAvatars() { document.querySelectorAll("[data-avatar]").forEach(el => el.innerHTML = avatarSvg()); }
 
@@ -259,7 +265,9 @@ function renderHome() {
   $("sleepDay").textContent = fmtWeekday(d) + ", " + fmtDate(d);
   const n = nextEntry();
   $("nextBox").innerHTML = n ? "<b>" + esc(t("next")) + "</b>" + esc(cap(n.title)) + ", " + esc(timeText(n)) : "";
-  $("btnTalk").textContent = t("btnTalk", { persona: personaName() });
+  $("btnTalk").querySelector(".lbl").textContent = t("btnTalk", { persona: personaName() });
+  const h = d.getHours();
+  document.body.dataset.dp = isNight() || h < 5 || h >= 22 ? "night" : h < 10 ? "morning" : h < 17 ? "day" : "evening";
   $("btnWorry").classList.toggle("hidden", !data.worries.length && !visitTitles().length);
 }
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }

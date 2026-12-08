@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#f6f1e9">
+<meta name="theme-color" content="#f4efe7">
 <title>Nora & Aron</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -30,30 +30,42 @@
   <div class="sleep-day" id="sleepDay"></div>
 </div>
 
-<main id="home" class="screen">
-  <header class="top">
-    <div class="avatar" data-avatar id="avatarBtn" title="Einstellungen: lange drücken"></div>
-    <div class="bubble" id="bubble"></div>
-    <button class="gear" id="gearBtn" aria-label="Einstellungen" title="Einstellungen (mit PIN)">⚙︎</button>
-  </header>
-
-  <section class="clock">
-    <div class="weekday" id="weekday"></div>
-    <div class="date" id="date"></div>
-    <div class="time" id="time"></div>
-    <div class="greeting" id="greeting"></div>
-    <div class="place" id="place"></div>
+<main id="home" class="screen home">
+  <section class="hero" id="hero">
+    <svg class="sky" viewBox="0 0 800 600" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <g class="stars" fill="#fff"><circle cx="90" cy="70" r="2"/><circle cx="210" cy="140" r="1.5"/><circle cx="330" cy="50" r="2.2"/><circle cx="470" cy="110" r="1.4"/><circle cx="560" cy="45" r="2"/><circle cx="690" cy="170" r="1.6"/><circle cx="740" cy="60" r="2.2"/><circle cx="140" cy="230" r="1.4"/><circle cx="620" cy="260" r="1.8"/><circle cx="40" cy="170" r="1.6"/><circle cx="400" cy="200" r="1.2"/></g>
+      <g class="sun"><circle r="120" fill="#fff" opacity=".12"/><circle r="84" fill="#fff" opacity=".16"/><circle r="54" class="disc"/></g>
+      <g class="moon"><circle r="90" fill="#fff" opacity=".07"/><circle r="44" fill="#f4f1dc"/><circle cx="16" cy="-12" r="38" class="moonshade"/></g>
+      <g class="clouds" fill="#fff"><path opacity=".85" d="M120 250a26 26 0 0 1 50-10 34 34 0 0 1 64 8 24 24 0 0 1-4 48H126a23 23 0 0 1-6-46z"/><path opacity=".6" d="M560 170a20 20 0 0 1 38-8 26 26 0 0 1 50 6 18 18 0 0 1-3 36h-80a18 18 0 0 1-5-34z"/></g>
+      <path class="hill h1" d="M0 470c120-60 240-70 380-30s280 20 420-40v200H0z"/>
+      <path class="hill h2" d="M0 520c160-50 300-30 440 0s240 10 360-30v110H0z"/>
+      <path class="hill h3" d="M0 560c140-30 320-30 480-5s220 5 320-15v60H0z"/>
+    </svg>
+    <button class="gear" id="gearBtn" aria-label="Einstellungen" title="Einstellungen (mit PIN)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <div class="clock">
+      <div class="weekday" id="weekday"></div>
+      <div class="date" id="date"></div>
+      <div class="time" id="time"></div>
+    </div>
+    <div class="next" id="nextBox"></div>
   </section>
 
-  <section class="next" id="nextBox"></section>
+  <header class="top">
+    <div class="avatar" data-avatar id="avatarBtn"></div>
+    <div class="says">
+      <div class="greeting" id="greeting"></div>
+      <div class="place" id="place"></div>
+      <div class="bubble" id="bubble"></div>
+    </div>
+  </header>
 
   <nav class="actions">
-    <button class="big" id="btnToday" data-t="btnToday"></button>
-    <button class="big" id="btnFamily" data-t="btnFamily"></button>
-    <button class="big" id="btnWorry" data-t="btnWorry"></button>
-    <button class="big accent" id="btnTalk"></button>
-    <button class="big" id="btnNice" data-t="btnNice"></button>
-    <button class="big help" id="btnHelp" data-t="btnHelp"></button>
+    <button class="tile t-today" id="btnToday"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="8.5" cy="15" r="1.2" fill="currentColor"/></svg></span><span class="lbl" data-t="btnToday"></span><span class="chev">›</span></button>
+    <button class="tile t-family" id="btnFamily"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.8"/><path d="M17 14.2c2.8.3 5 2.4 5 5.3"/></svg></span><span class="lbl" data-t="btnFamily"></span><span class="chev">›</span></button>
+    <button class="tile t-worry" id="btnWorry"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5 4.25 4.25 0 0 1 17.5 17H7z"/><circle cx="8" cy="20.5" r=".9" fill="currentColor"/></svg></span><span class="lbl" data-t="btnWorry"></span><span class="chev">›</span></button>
+    <button class="tile t-talk" id="btnTalk"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/></svg></span><span class="lbl"></span><span class="chev">›</span></button>
+    <button class="tile t-nice" id="btnNice"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></span><span class="lbl" data-t="btnNice"></span><span class="chev">›</span></button>
+    <button class="tile t-help" id="btnHelp"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></span><span class="lbl" data-t="btnHelp"></span><span class="chev">›</span></button>
   </nav>
 </main>
 
