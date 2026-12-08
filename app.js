@@ -32,6 +32,7 @@ const DEFAULT_DATA = {
   },
   checkin: { on: false, everyMin: 60, from: "09:00", to: "19:00", onlyPresent: true },
   log: [],
+  setupNotes: {},
   ai: { provider: "", model: "", apiKey: "", baseUrl: "" },
   tts: { provider: "device", apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
   drive: { folderUrl: "", apiKey: "", lastSync: 0, lastResult: "" },
@@ -735,6 +736,7 @@ function contextForAi() {
     "Familie: " + JSON.stringify(data.family.map(({ name, relation, note, phone, prio }) => ({ name, relation, note, phone, notfallPrio: prio || null }))),
     "Besuche jetzt: " + visitTitles().map(v => visitStatus(v, d)).join(" | "),
     "Heute: " + JSON.stringify(todaysEntries(d).map(({ title, from, to, say }) => ({ title, from, to, say }))),
+    "Notizen der Familie aus der Einrichtung: " + JSON.stringify(SETUP_QUESTIONS.filter(([k]) => data.setupNotes[k]).map(([k, q]) => ({ frage: q, antwort: data.setupNotes[k] }))),
     "Wiederkehrende Sorgen und die Antworten, die die Familie dafür festgelegt hat: " + JSON.stringify(data.worries.map(({ question, answer }) => ({ question, answer })))
   ].join("\n");
 }
@@ -1095,9 +1097,81 @@ function adminAi(el) {
   }]), out);
 }
 
+// Guided questions: relatives rarely think of everything on their own.
+const SETUP_QUESTIONS = [
+  ["name", "Wie heißt die Person, und wie wird sie am liebsten angesprochen?", "Voller Name, Rufname, Geburtsjahr, Wohnort."],
+  ["family", "Wer gehört zur Familie, und wer kommt regelmäßig vorbei?", "Name, wer das für sie ist (Tochter, Nachbar …), Telefonnummer."],
+  ["emergency", "Wen soll man im Notfall zuerst anrufen, und wen danach?", "Reihenfolge und Telefonnummern."],
+  ["visits", "Wer kommt an welchen Tagen und um welche Uhrzeit ins Haus?", "Pflegedienst, Tagespflege, Essen auf Rädern, Putzhilfe. Auch: Wer gibt die Medikamente?"],
+  ["day", "Wie sieht ein normaler Tag aus?", "Aufstehen, Mahlzeiten, Mittagsruhe, Schlafenszeit."],
+  ["dates", "Welche festen Termine gibt es in der Woche?", "Arzt, Friseur, Kirche, Besuch, Lieblingssendung."],
+  ["questions", "Welche Fragen stellt sie immer wieder? Und welche Antwort beruhigt sie?", "Zum Beispiel: „War der Pflegedienst schon da?“"],
+  ["fears", "Worüber macht sie sich Sorgen, auch wenn es gar nicht stimmt?", "Zum Beispiel Staub, Diebstahl, verlorenes Geld. Was hilft dann?"],
+  ["reminders", "Woran soll sie erinnert werden?", "Trinken, Lüften, Brille, Schlüssel, Herd aus, Tür abschließen."],
+  ["evening", "Was passiert am späten Nachmittag und in der Nacht?", "Wird sie unruhig, will sie nach Hause oder nach draußen? Was beruhigt sie?"],
+  ["joy", "Was macht ihr Freude?", "Musik und Lieder, Fotos, Tiere, Themen von früher, Beruf, Hobbys."],
+  ["avoid", "Worüber soll man besser nicht sprechen? Und was sagt man stattdessen?", "Zum Beispiel verstorbene Angehörige oder das frühere Zuhause."],
+  ["home", "Wo sind wichtige Dinge in der Wohnung?", "Toilette, Brille, Telefon, Getränke, Hausschlüssel."],
+  ["language", "Welche Sprache oder welcher Dialekt ist ihr am vertrautesten?", "Auch: Du oder Sie? Ein Kosename?"]
+];
+let setupStep = 0;
+function setupGuide(el, results) {
+  const box = document.createElement("div"); box.className = "card";
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  const stop = () => { const r = rec; rec = null; if (r) r.stop(); };
+  const draw = () => {
+    stop();
+    box.innerHTML = "";
+    const answered = SETUP_QUESTIONS.filter(([k]) => (data.setupNotes[k] || "").trim()).length;
+    if (setupStep >= SETUP_QUESTIONS.length) {
+      const status = document.createElement("p"); status.className = "hint";
+      box.insertAdjacentHTML("beforeend", "<h3>Geschafft</h3><p>" + answered + " von " + SETUP_QUESTIONS.length + " Fragen sind beantwortet. Die Antworten sind gespeichert und ihr könnt sie jederzeit ergänzen.</p>");
+      box.append(buttons(
+        ["Antworten in die App übernehmen", async () => {
+          if (!aiConfigured(data.ai)) { status.textContent = "Zum automatischen Übernehmen bitte zuerst unter „KI“ einen Anbieter einrichten. Bis dahin könnt ihr die Angaben von Hand unter Familie, Tagesplan und Sorgen eintragen."; return; }
+          const text = SETUP_QUESTIONS.filter(([k]) => (data.setupNotes[k] || "").trim()).map(([k, q]) => "Frage: " + q + "\nAntwort: " + data.setupNotes[k]).join("\n\n");
+          if (!text) { status.textContent = "Es ist noch keine Frage beantwortet."; return; }
+          status.textContent = "Werte aus …";
+          try { showProposals(results, await extractFromConversation(text)); status.textContent = "Bitte unten prüfen und auswählen, was übernommen werden soll."; }
+          catch (e) { status.textContent = "Fehler: " + e.message; }
+        }],
+        ["Fragen nochmal durchgehen", () => { setupStep = 0; draw(); }]
+      ), status);
+      return;
+    }
+    const [k, q, help] = SETUP_QUESTIONS[setupStep];
+    box.insertAdjacentHTML("beforeend", '<p class="hint">Frage ' + (setupStep + 1) + " von " + SETUP_QUESTIONS.length + "</p><h3>" + esc(q) + '</h3><p class="hint">' + esc(help) + "</p>");
+    const ta = document.createElement("textarea");
+    ta.style.minHeight = "120px";
+    ta.placeholder = "Antwort tippen, diktieren oder mit „Zuhören“ einfach erzählen.";
+    ta.value = data.setupNotes[k] || "";
+    ta.oninput = () => { data.setupNotes[k] = ta.value; save(); };
+    const go = n => { setupStep = Math.max(0, setupStep + n); draw(); };
+    const row = [];
+    if (Rec) row.push(["🎤 Zuhören", function () {
+      if (rec) { stop(); this.textContent = "🎤 Zuhören"; return; }
+      rec = new Rec(); rec.lang = locale(); rec.continuous = true; rec.interimResults = false;
+      rec.onresult = ev => { for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) ta.value += (ta.value ? " " : "") + ev.results[i][0].transcript.trim(); ta.oninput(); };
+      rec.onend = () => { if (rec) try { rec.start(); } catch (e) {} };
+      rec.start(); this.textContent = "■ Zuhören beenden";
+    }]);
+    row.push(["Frage vorlesen", () => speak(q)]);
+    if (setupStep > 0) row.push(["Zurück", () => go(-1)]);
+    row.push([setupStep === SETUP_QUESTIONS.length - 1 ? "Fertig" : "Weiter", () => go(1)]);
+    box.append(ta, buttons(...row));
+  };
+  draw();
+  el.appendChild(box);
+}
+
 function adminInterview(el) {
+  const guideResults = document.createElement("div");
+  el.insertAdjacentHTML("beforeend", '<p class="hint">Die Fragen führen euch durch alles Wichtige. Ihr müsst nicht alles beantworten und könnt jederzeit später weitermachen.</p>');
+  setupGuide(el, guideResults);
+  el.appendChild(guideResults);
   el.insertAdjacentHTML("beforeend",
-    '<p class="hint">Setzt euch mit dem Tablet an den Tisch und erzählt: wer zur Familie gehört, wie der Tag abläuft, welche Termine es gibt, welche Sorgen immer wieder kommen. ' +
+    '<h3>Oder frei erzählen</h3><p class="hint">Setzt euch mit dem Tablet an den Tisch und erzählt: wer zur Familie gehört, wie der Tag abläuft, welche Termine es gibt, welche Sorgen immer wieder kommen. ' +
     "Danach macht die KI daraus Vorschläge, die ihr einzeln bestätigt. Die Aufnahme wird nicht gespeichert, nur der Text unten.</p>");
   const ta = document.createElement("textarea");
   ta.style.minHeight = "220px";
