@@ -58,7 +58,8 @@
     "helpIntro": "Ich helfe dir. Das sind die Menschen, die du anrufen kannst.",
     "call": "Anrufen",
     "emergency": "Im Notfall: 112",
-    "noContacts": "Bitte ruf im Notfall die 112 an."
+    "noContacts": "Bitte ruf im Notfall die 112 an.",
+    "tapForVoice": "Tippe einmal auf den Bildschirm, dann kann ich mit dir sprechen."
   },
   "weekdaysShort": [
     "Mo",

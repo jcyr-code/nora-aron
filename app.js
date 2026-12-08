@@ -27,7 +27,8 @@ const DEFAULT_DATA = {
     nightFrom: "22:00",
     nightTo: "06:30",
     nightMessage: "Es ist mitten in der Nacht. Du kannst dich wieder hinlegen und weiterschlafen.",
-    speechRate: 0.9
+    speechRate: 0.9,
+    fontScale: 1
   },
   ai: { provider: "", model: "", apiKey: "", baseUrl: "" },
   tts: { provider: "device", apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
@@ -232,9 +233,16 @@ async function speak(text) {
     if (seq === speakSeq) speakDevice(text);
   }
 }
-function say(text) { $("bubble").textContent = text; speak(text); }
+let lastSaid = "";
+function say(text) { lastSaid = text; $("bubble").textContent = text; speak(text); }
 
 /* ---------- Home ---------- */
+
+function applyFontScale() {
+  const base = window.innerWidth <= 700 ? 16 : 20;
+  document.documentElement.style.fontSize = (base * (Number(data.settings.fontScale) || 1)) + "px";
+}
+window.addEventListener("resize", applyFontScale);
 
 function renderHome() {
   const d = new Date();
@@ -524,20 +532,19 @@ $("pinOk").onclick = () => {
 };
 $("pinCancel").onclick = () => $("pin").classList.add("hidden");
 
-// Forgotten PIN: hold a button for 5 seconds (hard to do by accident), then choose a new PIN.
-$("pinForgot").onclick = () => { $("pinForgot").classList.add("hidden"); $("pinReset").classList.remove("hidden"); };
-(() => {
-  let start = 0, timer = 0;
-  const fill = $("holdFill"), btn = $("pinHold");
-  const stop = () => { clearInterval(timer); fill.style.width = "0"; };
-  const tick = () => {
-    const p = Math.min(1, (Date.now() - start) / 5000);
-    fill.style.width = (p * 100) + "%";
-    if (p >= 1) { stop(); $("pinReset").classList.add("hidden"); $("pinNew").classList.remove("hidden"); $("pinNewInput").value = ""; $("pinNewInput").focus(); }
-  };
-  btn.addEventListener("pointerdown", e => { e.preventDefault(); start = Date.now(); clearInterval(timer); timer = setInterval(tick, 50); });
-  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => btn.addEventListener(ev, stop));
-})();
+// Forgotten PIN: a sum that relatives solve easily but that protects against accidental changes.
+let pinSum = 0;
+function newPinTask() {
+  const x = 12 + Math.floor(Math.random() * 30), y = 13 + Math.floor(Math.random() * 30);
+  pinSum = x + y;
+  $("pinTask").textContent = x + " + " + y + " = ?";
+  $("pinTaskInput").value = "";
+}
+$("pinForgot").onclick = () => { $("pinForgot").classList.add("hidden"); $("pinReset").classList.remove("hidden"); newPinTask(); $("pinTaskInput").focus(); };
+$("pinTaskOk").onclick = () => {
+  if (Number($("pinTaskInput").value) === pinSum) { $("pinErr").textContent = ""; $("pinReset").classList.add("hidden"); $("pinNew").classList.remove("hidden"); $("pinNewInput").value = ""; $("pinNewInput").focus(); }
+  else { $("pinErr").textContent = "Das stimmt leider nicht. Bitte nochmal."; newPinTask(); }
+};
 $("pinNewOk").onclick = () => {
   const v = $("pinNewInput").value.trim();
   if (v.length < 4) { $("pinErr").textContent = "Bitte mindestens 4 Ziffern"; return; }
@@ -611,7 +618,15 @@ function field(label, value, onChange, opts = {}) {
 }
 function buttons(...list) {
   const d = document.createElement("div"); d.className = "btns";
-  for (const [label, fn, cls] of list) { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn.bind(b); d.appendChild(b); }
+  for (const [label, fn, cls] of list) { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = cls === "danger" ? function () {
+      if (!b.classList.contains("confirm")) {
+        b.classList.add("confirm"); b.textContent = "Wirklich? Zum Bestätigen nochmal tippen";
+        setTimeout(() => { b.classList.remove("confirm"); b.textContent = label; }, 5000);
+        return;
+      }
+      fn.call(b);
+    } : fn.bind(b);
+    d.appendChild(b); }
   return d;
 }
 function card(...children) { const c = document.createElement("div"); c.className = "card"; children.forEach(ch => c.appendChild(ch)); return c; }
@@ -669,6 +684,7 @@ function adminHelper(el) {
       } catch (e) { out.textContent = "Fehler: " + e.message; }
     }], ["Gespeicherte Sätze löschen", async () => { await ttsDb.clear(); toast("Gelöscht"); }]), out);
   }
+  el.append(field("Schriftgröße", String(data.settings.fontScale || 1), v => { data.settings.fontScale = Number(v); applyFontScale(); }, { options: [["0.85", "Kleiner"], ["1", "Normal"], ["1.15", "Groß"], ["1.3", "Sehr groß"]] }));
   el.append(field("Sprechtempo", data.settings.speechRate, v => data.settings.speechRate = v, { options: [["0.75", "Langsam"], ["0.9", "Ruhig"], ["1", "Normal"]] }));
   el.append(buttons(["Probe hören", () => { speechReady = true; speak(t(greetingWord(new Date().getHours())) + (callName() ? ", " + callName() : "") + ". Ich bin " + personaName() + "."); }]));
 
@@ -690,6 +706,7 @@ function adminFamily(el) {
     const img = document.createElement("div");
     img.innerHTML = (p.photo ? '<img class="thumb" src="' + p.photo + '">' : "") + '<label>Foto</label><input type="file" accept="image/*">';
     img.querySelector("input").onchange = async ev => { p.photo = await resizeImage(ev.target.files[0], 480); save(); renderAdmin(); };
+    if (p.photo) img.append(buttons(["Foto entfernen", () => { p.photo = ""; save(); renderAdmin(); }]));
     el.append(card(
       field("Name", p.name, v => p.name = v),
       field("Beziehung (z. B. dein Sohn, deine Enkelin)", p.relation, v => p.relation = v),
@@ -851,6 +868,11 @@ function showProposals(el, p) {
   }]));
 }
 
+function downloadBackup() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = "nora-aron-sicherung-" + todayKey() + ".json"; a.click();
+}
 function adminBackup(el) {
   el.insertAdjacentHTML("beforeend", '<p class="hint">Alle Einstellungen als Datei sichern oder auf ein anderes Tablet übertragen. Die Datei enthält persönliche Daten und den API-Schlüssel: bitte sicher aufbewahren.</p>');
   const imp = document.createElement("div");
@@ -859,11 +881,7 @@ function adminBackup(el) {
     try { data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang); toast("Geladen"); renderAdmin(); }
     catch (e) { toast("Datei ungültig"); }
   };
-  el.append(buttons(["Sicherung herunterladen", () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    a.download = "nora-aron-sicherung-" + todayKey() + ".json"; a.click();
-  }]), imp);
+  el.append(buttons(["Sicherung herunterladen", downloadBackup]), imp);
 
   el.insertAdjacentHTML("beforeend", '<h3>Zurücksetzen</h3>');
   el.append(
@@ -874,19 +892,12 @@ function adminBackup(el) {
       }],
       ["Gespeicherte Sätze der Stimme löschen", async () => { await ttsDb.clear(); toast("Gelöscht"); }]
     ),
-    (() => {
-      const b = buttons(["Alles löschen und neu beginnen", function () {
-        if (!this.classList.contains("confirm")) {
-          this.classList.add("confirm"); this.textContent = "Wirklich alles löschen? Zum Bestätigen nochmal tippen";
-          setTimeout(() => { this.classList.remove("confirm"); this.textContent = "Alles löschen und neu beginnen"; }, 6000);
-          return;
-        }
-        localStorage.removeItem(STORE_KEY); ttsDb.clear(); sessionStorage.clear(); location.reload();
-      }, "danger"]);
-      return b;
-    })()
+    buttons(["Alles löschen und neu beginnen", () => {
+      downloadBackup();
+      setTimeout(() => { localStorage.removeItem(STORE_KEY); ttsDb.clear(); sessionStorage.clear(); location.reload(); }, 1500);
+    }, "danger"])
   );
-  el.insertAdjacentHTML("beforeend", '<p class="hint">„Ersteinrichtung neu starten“ behält Familie, Tagesplan und Sorgen. „Alles löschen“ entfernt alles von diesem Gerät. Vorher am besten eine Sicherung herunterladen.</p>');
+  el.insertAdjacentHTML("beforeend", '<p class="hint">„Ersteinrichtung neu starten“ behält Familie, Tagesplan und Sorgen. „Alles löschen“ entfernt alles von diesem Gerät. Vorher wird automatisch eine Sicherung heruntergeladen.</p>');
 }
 
 /* ---------- Utils ---------- */
@@ -921,6 +932,9 @@ $("btnHelp").onclick = openHelp;
 $("panelBack").onclick = closePanel;
 
 ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => {
+  if (!speechReady && $("start").classList.contains("hidden") && $("wizard").classList.contains("hidden")) {
+    speechReady = true; unlockAudio(); keepScreenOn(); wake(); lastGreet = Date.now(); greet(); return;
+  }
   const wasSleeping = sleeping;
   wake();
   if (wasSleeping && Date.now() - lastGreet >= (Number(data.settings.greetEveryMin) || 0) * 60000) { lastGreet = Date.now(); greet(); }
@@ -942,13 +956,15 @@ $("start").onclick = () => {
 function openWizard() {
   const w = $("wizard");
   w.classList.remove("hidden");
-  const draft = { callName: "", name: "", persona: data.persona, city: "", family: [], pin: "" };
+  const rerun = !!(data.profile.callName || data.profile.name);
+  const draft = { callName: data.profile.callName || "", name: data.profile.name || "", persona: data.persona, city: data.profile.city || "", family: [], pin: "" };
   const steps = [
     () => step("Wie heißt die Person, die Nora oder Aron begleiten soll?",
       '<input id="wzCall" placeholder="Rufname, z. B. Elvira" autocomplete="off"><input id="wzName" placeholder="Nachname (optional)" autocomplete="off">' +
       '<p class="wz-small">Schon eine Sicherung? <label class="linkish">Datei laden<input id="wzImport" type="file" accept=".json,application/json" hidden></label></p>',
       () => { draft.callName = $("wzCall").value.trim(); draft.name = (draft.callName + " " + $("wzName").value.trim()).trim(); return !!draft.callName; },
-      () => { $("wzImport").onchange = async ev => {
+      () => { $("wzCall").value = draft.callName; $("wzName").value = draft.name.replace(draft.callName, "").trim();
+        $("wzImport").onchange = async ev => {
         try { data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang); finish(true); }
         catch (e) { toast("Datei ungültig"); } }; }),
     () => step("Wer soll " + draft.callName + " begleiten?",
@@ -961,7 +977,7 @@ function openWizard() {
         w.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { draft.persona = b.dataset.p; next(); });
       }, true),
     () => step("Wo wohnt " + draft.callName + "?", '<input id="wzCity" placeholder="Ort, z. B. Köln" autocomplete="off">',
-      () => { draft.city = $("wzCity").value.trim(); return true; }),
+      () => { draft.city = $("wzCity").value.trim(); return true; }, () => { $("wzCity").value = draft.city; }),
     () => step("Wer gehört zur Familie?",
       '<div id="wzFam"></div><div class="grid2"><input id="wzFName" placeholder="Name, z. B. Jobby"><input id="wzFRel" placeholder="z. B. dein Schwiegersohn"></div>' +
       '<input id="wzFPhone" type="tel" placeholder="Telefonnummer (optional)">' +
@@ -971,7 +987,8 @@ function openWizard() {
       () => { renderFam(); $("wzFAdd").onclick = () => { addFam(); renderFam(); }; }),
     () => step("Wähle eine PIN für die Einstellungen", '<input id="wzPin" inputmode="numeric" maxlength="8" placeholder="4 Ziffern">' +
       '<p class="wz-small">Mit der PIN kommen nur Angehörige in die Einstellungen: Bild oben links 2 Sekunden gedrückt halten.</p>',
-      () => { draft.pin = $("wzPin").value.trim(); return draft.pin.length >= 4; }),
+      () => { draft.pin = $("wzPin").value.trim(); return draft.pin.length >= 4 || (rerun && !draft.pin); },
+      () => { if (rerun) $("wzPin").placeholder = "Leer lassen = bisherige PIN behalten"; }),
     () => step("Fertig!", '<p class="wz-small">Termine, Besuche, Sorgen und eine natürliche Stimme kannst du jederzeit in den Einstellungen ergänzen. Am einfachsten: „Im Gespräch einrichten“.</p>',
       () => { finish(false); return false; }, null, false, "Los geht’s")
   ];
@@ -986,7 +1003,7 @@ function openWizard() {
     pendingPhoto = null; ["wzFName", "wzFRel", "wzFPhone", "wzFPhoto"].forEach(id => $(id).value = ""); $("wzFSos").checked = false;
   }
   function renderFam() {
-    $("wzFam").innerHTML = draft.family.map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + (f.prio ? " – Notfallkontakt " + f.prio : "") + "</div>").join("");
+    $("wzFam").innerHTML = [...data.family, ...draft.family].map(f => '<div class="wz-fam">' + (f.photo ? '<img src="' + f.photo + '">' : "") + esc(f.name) + (f.relation ? ", " + esc(f.relation) : "") + (f.prio ? " – Notfallkontakt " + f.prio : "") + "</div>").join("");
     $("wzFPhoto").onchange = async ev => { pendingPhoto = await resizeImage(ev.target.files[0], 480).catch(() => null); };
   }
   function step(title, html, ok, after, noNext, nextLabel) {
@@ -1023,8 +1040,16 @@ setInterval(() => {
 
 (async () => {
   await loadPack(data.lang);
+  applyFontScale();
   renderAvatars();
   renderHome();
+  $("bubble").onclick = () => { if (lastSaid) speak(lastSaid); };
+  // Already set up: show the clock right away (e.g. after a restart at night). The first touch switches the voice on.
+  if (data.profile.name || data.profile.callName) {
+    $("start").classList.add("hidden");
+    $("bubble").textContent = t("tapForVoice");
+    keepScreenOn(); startCamera();
+  }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = () => {};
 })();

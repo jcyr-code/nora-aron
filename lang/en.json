@@ -58,7 +58,8 @@
     "helpIntro": "I am here. These are the people you can call.",
     "call": "Call",
     "emergency": "In an emergency: 112",
-    "noContacts": "In an emergency please call 112."
+    "noContacts": "In an emergency please call 112.",
+    "tapForVoice": "Tap the screen once so I can talk to you."
   },
   "weekdaysShort": [
     "Mon",

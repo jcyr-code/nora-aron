@@ -140,3 +140,4 @@ button.big.help { grid-column: 1 / -1; background: #fbe9e4; box-shadow: 0 0 0 2p
 .holdbar { width: 260px; height: 10px; border-radius: 99px; background: rgba(255,255,255,.25); overflow: hidden; }
 .holdbar span { display: block; height: 100%; width: 0; background: #fff; }
 .admin .confirm { background: #fbe9e4; color: #8a2f22; }
+.pin .task { font-size: 2rem; font-weight: 700; margin: 0; }

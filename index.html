@@ -90,9 +90,10 @@
   <p class="err" id="pinErr"></p>
   <button id="pinForgot" class="linkbtn">PIN vergessen?</button>
   <div id="pinReset" class="hidden pin-reset">
-    <p>Zum Zurücksetzen den Knopf <b>5 Sekunden</b> gedrückt halten. Deine Einstellungen bleiben erhalten.</p>
-    <button id="pinHold">Gedrückt halten</button>
-    <div class="holdbar"><span id="holdFill"></span></div>
+    <p>Zur Sicherheit bitte diese Aufgabe lösen. Deine Einstellungen bleiben erhalten.</p>
+    <p class="task" id="pinTask"></p>
+    <input id="pinTaskInput" inputmode="numeric" autocomplete="off">
+    <button id="pinTaskOk">Weiter</button>
   </div>
   <div id="pinNew" class="hidden pin-reset">
     <p>Neue PIN festlegen (mindestens 4 Ziffern)</p>
