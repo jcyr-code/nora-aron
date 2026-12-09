@@ -119,9 +119,39 @@ function fmtDate(d) { return new Intl.DateTimeFormat(locale(), { day: "numeric",
 function fmtTime(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
 function callName() { return data.profile.callName || (data.profile.name || "").split(" ")[0]; }
 
+// Spoken text: SEP marks where one sentence ends, so every sentence is voiced and stored on its own.
+// A sentence with the date or the time then no longer makes the whole greeting new every minute.
+const SEP = " ";
+const display = s => String(s ?? "").split(SEP).join(" ");
+const hasText = key => !!(pack && pack.texts && pack.texts[key]);
+
+// German clock as people say it, to the nearest five minutes: "Viertel nach zwei", "fünf vor halb drei".
+const DE_HOURS = ["zwölf", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf"];
+function roundedTime(d) {
+  const total = (Math.round(nowMin(d) / 5) * 5) % 1440;
+  const r = new Date(d); r.setHours(Math.floor(total / 60), total % 60, 0, 0);
+  return r;
+}
+function spokenClock(d) {
+  if (!pack || pack.code !== "de") return fmtTime(d);
+  const r = roundedTime(d), h = r.getHours(), m = r.getMinutes();
+  const hr = x => DE_HOURS[x % 12], next = hr(h + 1);
+  return {
+    0: (h % 12 === 1 ? "ein" : hr(h)) + " Uhr", 5: "fünf nach " + hr(h), 10: "zehn nach " + hr(h), 15: "Viertel nach " + hr(h),
+    20: "zwanzig nach " + hr(h), 25: "fünf vor halb " + next, 30: "halb " + next, 35: "fünf nach halb " + next,
+    40: "zwanzig vor " + next, 45: "Viertel vor " + next, 50: "zehn vor " + next, 55: "fünf vor " + next
+  }[m];
+}
+function timeSentence(d = new Date(), key = "timeIs") {
+  const r = pack && pack.code === "de" ? roundedTime(d) : d;
+  return t(key, { time: spokenClock(d), daypart: t("in_" + daypart(r.getHours())) });
+}
+function dateSentence(d = new Date()) { return t("dateIs", { weekday: fmtWeekday(d), date: fmtDate(d) }); }
 function orientationSentence(d = new Date()) {
+  if (hasText("timeIs") && hasText("dateIs")) return dateSentence(d) + SEP + timeSentence(d);
   return t("itIs", { weekday: fmtWeekday(d), date: fmtDate(d), time: fmtTime(d), daypart: t(daypart(d.getHours())) });
 }
+function nowSentence(d = new Date()) { return hasText("nowIsTime") ? timeSentence(d, "nowIsTime") : t("nowIs", { time: fmtTime(d) }); }
 function homeSentence() { return t("youAreHome", { place: data.profile.city ? t("inPlace", { city: data.profile.city }) : "" }); }
 
 /* ---------- Schedule ---------- */
@@ -141,7 +171,7 @@ function visitTitles() {
 function visitStatus(title, d = new Date()) {
   const m = nowMin(d);
   const list = todaysEntries(d).filter(e => e.title === title);
-  const parts = [t("nowIs", { time: fmtTime(d) })];
+  const parts = [nowSentence(d)];
   const endOf = e => toMin(e.to) ?? toMin(e.from) + 1;
   const current = list.find(e => toMin(e.from) <= m && m < endOf(e));
   const later = list.find(e => toMin(e.from) > m);
@@ -159,7 +189,7 @@ function visitStatus(title, d = new Date()) {
     const next = todaysEntries(tomorrow).find(e => e.title === title);
     if (next) parts.push(t("visitTomorrow", { title, when: timeText(next) }).replace(/^[^.]*\.\s*/, ""));
   }
-  return parts.map(cap).join(" ");
+  return parts.map(cap).join(SEP);
 }
 const cap = x => x ? x.charAt(0).toUpperCase() + x.slice(1) : x;
 const entryTitle = e => e.title || e.say;
@@ -199,7 +229,10 @@ function pickVoice() {
   const female = /anna|petra|helena|marlene|vicki|katja|sara|serena|kate|samantha|karen|female|frau/i;
   const male = /markus|yannick|hans|martin|conrad|stefan|daniel|thomas|alex|male|mann/i;
   const re = data.persona === "aron" ? male : female;
-  return mine.find(v => re.test(v.name)) || mine[0] || null;
+  // Prefer the better downloadable iPad voices ("Premium", "Erweitert"/"Enhanced") over the small built-in ones.
+  const quality = v => /premium/i.test(v.name + v.voiceURI) ? 2 : /enhanced|erweitert/i.test(v.name + v.voiceURI) ? 1 : 0;
+  const best = list => list.slice().sort((a, b) => quality(b) - quality(a))[0];
+  return best(mine.filter(v => re.test(v.name))) || best(mine) || null;
 }
 // One shared audio element, unlocked by the first tap (needed on iPad).
 const player = new Audio();
@@ -230,25 +263,121 @@ function speakDevice(text) {
   u.volume = isNight() ? 0.6 : 1;
   speechSynthesis.speak(u);
 }
+// Splits spoken text into sentences: at SEP, and after a word that ends a sentence
+// (not after a number, so "der 9. Dezember" stays together).
+function speechChunks(text) {
+  return String(text || "").split(SEP).flatMap(p => p.split(/(?<=\p{L}[.!?…])\s+(?=[\p{Lu}„"»])/u)).map(s => s.trim()).filter(Boolean);
+}
+const ttsOpts = () => ({ persona: data.persona, langCode: locale(), rate: data.settings.speechRate });
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+// Plays one clip on the shared player; resolves when it ends or is stopped.
+// Late events of the clip before ("pause"/"ended" arrive in one go) are ignored by checking the player's state.
+function playClip(blob) {
+  return new Promise(res => {
+    const url = URL.createObjectURL(blob);
+    let over = false;
+    const done = ev => {
+      if (ev && ev.type === "pause" && !player.paused) return;
+      if (ev && ev.type === "ended" && !player.ended) return;
+      if (ev && ev.type === "error" && !player.error) return;
+      if (over) return; over = true;
+      ["ended", "pause", "error"].forEach(ev => player.removeEventListener(ev, done));
+      URL.revokeObjectURL(url); res();
+    };
+    player.src = url;
+    player.volume = isNight() ? 0.6 : 1;
+    ["ended", "pause", "error"].forEach(ev => player.addEventListener(ev, done));
+    player.play().catch(done);
+  });
+}
+
 async function speak(text) {
   if (!speechReady || !text) return;
   const seq = ++speakSeq;
   player.pause();
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  if (!cloudVoiceReady()) return speakDevice(text);
+  if (!cloudVoiceReady()) return speakDevice(display(text));
+  // All sentences first (usually from the device), then play them in a row.
+  // If one cannot be made, the whole text goes to the device voice: never two voices in one answer.
+  let clips;
   try {
-    const blob = await ttsAudio(data.tts, text, { persona: data.persona, langCode: locale(), rate: data.settings.speechRate });
-    if (seq !== speakSeq) return; // something newer is being said
-    player.src = URL.createObjectURL(blob);
-    player.volume = isNight() ? 0.6 : 1;
-    await player.play();
+    clips = await withTimeout(Promise.all(speechChunks(text).map(s => ttsAudio(data.tts, s, ttsOpts()))), 8000);
   } catch (e) {
     console.warn("Cloud voice failed, using device voice", e);
-    if (seq === speakSeq) speakDevice(text);
+    if (seq === speakSeq) speakDevice(display(text));
+    return;
+  }
+  for (const clip of clips) {
+    if (seq !== speakSeq) return; // something newer is being said
+    await playClip(clip);
   }
 }
+/* ---------- Voicing ahead: every sentence the helper can say, made once while there is internet ---------- */
+
+// All sentences for the coming days: greetings, date and time (every five minutes), plan, visits, worries, family, fixed texts.
+function speechCatalog(days = 7) {
+  const set = new Set();
+  const add = s => speechChunks(s).forEach(c => set.add(c));
+  const nightFrom = toMin(data.settings.nightFrom), nightTo = toMin(data.settings.nightTo);
+  [3, 8, 12, 19].forEach(h => add(greetingSentence(new Date(2000, 0, 1, h))));
+  for (let i = 0; i < days; i++) {
+    const day = new Date(Date.now() + i * 86400000);
+    if (hasText("dateIs")) add(dateSentence(day));
+    add(t("todayIs", { weekday: fmtWeekday(day), date: fmtDate(day) }));
+    add(todaySpeech(day));
+    todaysEntries(day).forEach(e => { add(entrySpeech(e)); if (e.kind !== "hint") add(nextSentence(e)); });
+    for (let m = 0; m < 1440; m += 5) {
+      if (inRange(m, nightFrom, nightTo)) continue; // at night the helper says the night message instead
+      const d = new Date(day); d.setHours(Math.floor(m / 60), m % 60, 0, 0);
+      if (i === 0 && hasText("timeIs")) { add(timeSentence(d)); add(nowSentence(d)); }
+      for (const v of visitTitles()) add(visitStatus(v, d));
+    }
+  }
+  add(homeSentence()); add(data.settings.nightMessage);
+  ["allGood", "needSomething", "checkinQ", "checkinWhat", "worryIntro", "talkIntro", "familyIntro", "familyEmpty",
+   "niceIntro", "niceEmpty", "nothingToday", "noContacts", "noAi", "micError"].forEach(k => add(t(k)));
+  data.worries.filter(w => w.question && w.answer).forEach(w => add(w.answer));
+  data.family.filter(p => p.name).forEach(p => add((p.relation ? t("isYour", { name: p.name, relation: p.relation }) : p.name) + (p.note ? ". " + p.note : "")));
+  const help = emergencyContacts()[0];
+  if (help) add(t("helpIntro") + " " + help.name + (help.relation ? ", " + help.relation : "") + ": " + help.phone.split("").join(" ") + ".");
+  return [...set];
+}
+const voiceSignature = () => [data.tts.provider, (data.tts.voices || {})[data.persona], data.persona, data.settings.speechRate, data.tts.instructions, data.lang].join("|");
+
+let prefetching = null;
+function prefetchSpeech(onProgress) {
+  if (prefetching) return prefetching;
+  if (!cloudVoiceReady()) return Promise.resolve({ total: 0, failed: 0 });
+  prefetching = (async () => {
+    const list = speechCatalog();
+    let next = 0, done = 0, failed = 0;
+    const one = async s => {
+      try { await ttsAudio(data.tts, s, ttsOpts()); }
+      catch (e) { await new Promise(r => setTimeout(r, 3000)); await ttsAudio(data.tts, s, ttsOpts()); } // one more try, e.g. after a rate limit
+    };
+    const worker = async () => {
+      while (next < list.length) {
+        const s = list[next++];
+        try { await one(s); } catch (e) { failed++; }
+        done++;
+        if (onProgress) onProgress(done, list.length, failed);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (!failed || failed < list.length / 10) { data.tts.prefetchedAt = Date.now(); data.tts.prefetchedFor = voiceSignature(); save(); }
+    return { total: list.length, failed };
+  })().finally(() => { prefetching = null; });
+  return prefetching;
+}
+// Once a day (and after the voice was changed) new days and entries are voiced in the background.
+function prefetchDue() {
+  return cloudVoiceReady() && navigator.onLine && !setupOpen() &&
+    (data.tts.prefetchedFor !== voiceSignature() || Date.now() - (data.tts.prefetchedAt || 0) > 20 * 3600000);
+}
+
 let lastSaid = "";
-function say(text) { lastSaid = text; $("bubble").textContent = text; speak(text); }
+function say(text) { lastSaid = text; $("bubble").textContent = display(text); speak(text); }
 
 /* ---------- Home ---------- */
 
@@ -276,14 +405,17 @@ function renderHome() {
 }
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+function greetingSentence(d = new Date()) { return t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "") + "."; }
+function nextSentence(e) { return t("next") + ": " + entryTitle(e) + ", " + timeText(e) + "."; }
+
 function greet() {
   const d = new Date();
   let text;
   if (isNight()) text = data.settings.nightMessage;
   else {
-    text = t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "") + ". " + orientationSentence(d) + " " + homeSentence();
+    text = [greetingSentence(d), orientationSentence(d), homeSentence()].join(SEP);
     const n = nextEntry();
-    if (n) text += " " + t("next") + ": " + entryTitle(n) + ", " + timeText(n) + ".";
+    if (n) text += SEP + nextSentence(n);
   }
   say(text);
 }
@@ -409,8 +541,7 @@ function startCheckin() {
   wake();
   checkinOpen = true;
   const d = new Date();
-  const spoken = t(greetingWord(d.getHours())) + (callName() ? ", " + callName() : "") + ". " +
-    t("todayIs", { weekday: fmtWeekday(d), date: fmtDate(d) }) + " " + t("checkinQ");
+  const spoken = [greetingSentence(d), t("todayIs", { weekday: fmtWeekday(d), date: fmtDate(d) }), t("checkinQ")].join(SEP);
   askScreen(t("checkinQ"), [
     [t("checkinOk"), () => { checkinEnd("ok"); say(t("allGood")); }, true],
     [t("checkinSomething"), checkinWhat]
@@ -633,17 +764,19 @@ function adminNice(el) {
   refresh();
 }
 
+// What today brings, one sentence per entry.
+function todaySpeech(d = new Date()) {
+  const upcoming = todaysEntries(d).filter(e => e.kind !== "hint");
+  if (!upcoming.length) return t("nothingToday");
+  return upcoming.map((e, i) => (i ? cap(entryTitle(e)) : t("today") + ": " + entryTitle(e)) + " " + timeText(e) + ".").join(SEP);
+}
 function openToday() {
   const list = todaysEntries();
-  const html = '<p class="answer">' + esc(orientationSentence()) + "</p>" +
+  const html = '<p class="answer">' + esc(display(orientationSentence())) + "</p>" +
     (list.length ? '<div class="list">' + list.map(e => '<div class="item">' + esc(cap(entryTitle(e))) + "<small>" + esc(timeText(e)) + "</small></div>").join("") + "</div>"
       : '<p class="answer">' + esc(t("nothingToday")) + "</p>");
   openPanel(t("today"), html);
-  const parts = [orientationSentence()];
-  const upcoming = list.filter(e => e.kind !== "hint");
-  if (upcoming.length) parts.push(t("today") + ": " + upcoming.map(e => entryTitle(e) + " " + timeText(e)).join(". ") + ".");
-  else parts.push(t("nothingToday"));
-  say(parts.join(" "));
+  say(orientationSentence() + SEP + todaySpeech());
 }
 
 function openFamily() {
@@ -672,7 +805,7 @@ function openWorries() {
   $("panelBody").querySelectorAll("[data-visit]").forEach(el => el.onclick = () => {
     const a = visitStatus(el.dataset.visit);
     logEvent("worry", t("visitAsk", { title: el.dataset.visit }));
-    $("worryAnswer").textContent = a;
+    $("worryAnswer").textContent = display(a);
     say(a);
   });
   $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => {
@@ -733,7 +866,7 @@ function openTalk() {
     logEvent("said", q);
     $("talkAnswer").textContent = t("thinking");
     const answer = await answerQuestion(q);
-    $("talkAnswer").textContent = answer;
+    $("talkAnswer").textContent = display(answer);
     say(answer);
   }
 }
@@ -749,7 +882,7 @@ function localAnswer(q) {
   const visit = visitTitles().find(v => v.split(/\s+/).some(x => (x.length > 3 || /^[A-ZÄÖÜ]{2,}$/.test(x)) && s.includes(x.toLowerCase())));
   if (visit && (bestScore < 2)) return visitStatus(visit);
   if (best) return best.answer;
-  if (/(tag|datum|uhr|zeit|heute|day|date|time|today)/.test(s)) return orientationSentence() + " " + homeSentence();
+  if (/(tag|datum|uhr|zeit|heute|day|date|time|today)/.test(s)) return orientationSentence() + SEP + homeSentence();
   if (/(wo bin|zuhause|zu hause|where am i|home)/.test(s)) return homeSentence();
   const p = data.family.find(f => s.includes(f.name.toLowerCase().split(" ")[0]));
   if (p) return t("isYour", { name: p.name, relation: p.relation }) + (p.note ? ". " + p.note : "");
@@ -760,9 +893,9 @@ function contextForAi() {
   const d = new Date();
   return [
     "Person: " + JSON.stringify(data.profile),
-    "Jetzt: " + orientationSentence(d),
+    "Jetzt: " + display(orientationSentence(d)) + " (genau " + fmtTime(d) + " Uhr)",
     "Familie: " + JSON.stringify(data.family.map(({ name, relation, note, phone, prio }) => ({ name, relation, note, phone, notfallPrio: prio || null }))),
-    "Besuche jetzt: " + visitTitles().map(v => visitStatus(v, d)).join(" | "),
+    "Besuche jetzt: " + visitTitles().map(v => display(visitStatus(v, d))).join(" | "),
     "Heute: " + JSON.stringify(todaysEntries(d).map(({ title, from, to, say }) => ({ title, from, to, say }))),
     "Notizen der Familie aus der Einrichtung: " + JSON.stringify(SETUP_QUESTIONS.filter(([k]) => data.setupNotes[k]).map(([k, q]) => ({ frage: q, antwort: data.setupNotes[k] }))),
     "Wiederkehrende Sorgen und die Antworten, die die Familie dafür festgelegt hat: " + JSON.stringify(data.worries.map(({ question, answer }) => ({ question, answer })))
@@ -952,7 +1085,7 @@ function adminHelper(el) {
   el.append(field("Stimme für " + personaName(), data.voices[data.persona], v => data.voices[data.persona] = v,
     { options: [["", "Automatisch"], ...voices.map(v => [v.name, v.name + " (" + v.lang + ")"])], hint: "Weitere Stimmen: iPad Einstellungen > Bedienungshilfen > Gesprochene Inhalte > Stimmen." }));
   const tts = data.tts;
-  el.insertAdjacentHTML("beforeend", '<h3>Natürliche Stimme</h3><p class="hint">Die Gerätestimme ist kostenlos, klingt aber oft blechern. Mit einem Sprachdienst klingt der Helfer natürlich. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Fällt der Dienst aus, spricht die Gerätestimme.</p>');
+  el.insertAdjacentHTML("beforeend", '<h3>Natürliche Stimme</h3><p class="hint">Die Gerätestimme ist kostenlos, klingt aber oft blechern. Mit einem Sprachdienst klingt der Helfer natürlich. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Am besten einmal alles vorab vertonen: dann antwortet der Helfer sofort, auch ohne Internet. Fehlt ein Satz und der Dienst ist nicht erreichbar, spricht die Gerätestimme die ganze Antwort.</p>');
   el.append(field("Sprachdienst", tts.provider, v => { tts.provider = v; tts.voices = { nora: "", aron: "" }; save(); renderAdmin(); },
     { options: Object.entries(TTS_PRESETS).map(([k, p]) => [k, p.label]) }));
   if (tts.provider !== "device") {
@@ -971,7 +1104,23 @@ function adminHelper(el) {
         const blob = await ttsAudio(tts, "Hallo" + (callName() ? " " + callName() : "") + ", ich bin " + personaName() + ". Schön, dass du da bist.", { persona: data.persona, langCode: locale(), rate: data.settings.speechRate });
         player.src = URL.createObjectURL(blob); await player.play(); out.textContent = "OK";
       } catch (e) { out.textContent = "Fehler: " + e.message; }
-    }], ["Gespeicherte Sätze löschen", async () => { await ttsDb.clear(); toast("Gelöscht"); }]), out);
+    }], ["Gespeicherte Sätze löschen", async () => { await ttsDb.clear(); data.tts.prefetchedAt = 0; save(); toast("Gelöscht"); }]), out);
+
+    // Voice everything ahead, so the helper answers at once, offline and always with the same voice.
+    const pre = document.createElement("p"); pre.className = "hint";
+    const when = data.tts.prefetchedAt ? new Date(data.tts.prefetchedAt).toLocaleString(locale()) : "";
+    pre.textContent = data.tts.prefetchedFor === voiceSignature() && when
+      ? "Zuletzt vorab vertont: " + when + ". Neue Tage und Einträge kommen jeden Tag von selbst dazu."
+      : "Noch nicht vorab vertont. Danach spricht der Helfer sofort und auch ohne Internet mit dieser Stimme.";
+    el.append(buttons(["Alle Sätze jetzt vorab vertonen", async () => {
+      save();
+      if (!cloudVoiceReady()) { pre.textContent = "Bitte zuerst einen Sprachdienst und Schlüssel eintragen."; return; }
+      pre.textContent = "Bereite vor …";
+      const r = await prefetchSpeech((n, total, failed) => { pre.textContent = "Vertone Satz " + n + " von " + total + (failed ? " (" + failed + " fehlgeschlagen)" : "") + " …"; });
+      pre.textContent = r.failed
+        ? r.failed + " von " + r.total + " Sätzen gingen nicht. Bitte Internet und Schlüssel prüfen und noch einmal tippen."
+        : "Fertig: " + r.total + " Sätze sind auf dem Gerät gespeichert.";
+    }]), pre);
   }
   el.append(field("Schriftgröße", String(data.settings.fontScale || 1), v => { data.settings.fontScale = Number(v); applyFontScale(); }, { options: [["0.85", "Kleiner"], ["1", "Normal"], ["1.15", "Groß"], ["1.3", "Sehr groß"]] }));
   el.append(field("Sprechtempo", data.settings.speechRate, v => data.settings.speechRate = v, { options: [["0.75", "Langsam"], ["0.9", "Ruhig"], ["1", "Normal"]] }));
@@ -1543,12 +1692,15 @@ function openWizard() {
 }
 
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepScreenOn(); });
+const startedAt = Date.now();
+let lastPrefetchTry = 0;
 
 setInterval(() => {
   renderHome();
   checkReminders();
   checkinTick();
   if (data.drive.folderUrl && navigator.onLine && Date.now() - (data.drive.lastSync || 0) > 3 * 3600000 && $("admin").classList.contains("hidden")) { data.drive.lastSync = Date.now(); syncDrive(); }
+  if (prefetchDue() && Date.now() - startedAt > 60000 && Date.now() - lastPrefetchTry > 30 * 60000) { lastPrefetchTry = Date.now(); prefetchSpeech().catch(() => {}); }
   if (mediaPlaying || listening) lastActivity = Date.now(); // do not dim while music plays or someone is speaking
   if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000) goSleep();
 }, 5000);
