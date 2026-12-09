@@ -63,7 +63,7 @@ function deepMerge(a, b) {
 
 let pack = null, fallbackPack = null;
 async function loadPack(code) {
-  const get = async c => data.customPacks[c] || (await fetch("lang/" + c + ".json").then(r => r.ok ? r.json() : null).catch(() => null));
+  const get = async c => data.customPacks[c] || (await fetch("lang/" + c + ".json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null));
   fallbackPack = fallbackPack || await get("de");
   pack = (await get(code)) || fallbackPack;
   document.documentElement.lang = pack.code;

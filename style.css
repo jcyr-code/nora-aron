@@ -357,3 +357,4 @@ button.item { text-align: left; width: 100%; }
 .wl-hero h1 { white-space: nowrap; font-size: min(3.4rem, 7.2vw); }
 .wizard .wz-box { padding: 30px 56px; gap: 12px; }
 .wz-nextsteps button { padding: 12px 18px; } .wz-nextsteps { gap: 10px; }
+svg { max-width: none; max-height: none; } /* undoes the safety limit that index.html sets in case this file is missing */
