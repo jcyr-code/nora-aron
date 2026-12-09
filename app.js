@@ -34,7 +34,7 @@ const DEFAULT_DATA = {
   log: [],
   setupNotes: {},
   ai: { provider: "", model: "", apiKey: "", baseUrl: "" },
-  tts: { provider: "device", apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
+  tts: { provider: "none", allowDevice: false, apiKey: "", model: "", instructions: "", voices: { nora: "", aron: "" } },
   drive: { folderUrl: "", apiKey: "", lastSync: 0, lastResult: "" },
   customPacks: {}
 };
@@ -44,9 +44,11 @@ function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_KEY));
     if (!raw) return structuredClone(DEFAULT_DATA);
-    return deepMerge(structuredClone(DEFAULT_DATA), raw);
+    return fixVoice(deepMerge(structuredClone(DEFAULT_DATA), raw));
   } catch (e) { return structuredClone(DEFAULT_DATA); }
 }
+// The tablet's own computer voice only ever speaks if relatives chose it on purpose.
+function fixVoice(d) { if (d.tts.provider === "device" && !d.tts.allowDevice) d.tts.provider = "none"; return d; }
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
   catch (e) { toast("Speicher voll: bitte weniger oder kleinere Fotos verwenden"); }
@@ -248,9 +250,11 @@ function silentWav() {
 function unlockAudio() {
   player.src = silentWav();
   player.play().catch(() => {});
-  if ("speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(" "));
+  if (deviceVoiceChosen() && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(" "));
 }
-function cloudVoiceReady() { return data.tts.provider !== "device" && !!data.tts.apiKey; }
+function cloudVoiceReady() { return (data.tts.provider === "google" || data.tts.provider === "openai") && !!data.tts.apiKey; }
+function deviceVoiceChosen() { return data.tts.provider === "device" && data.tts.allowDevice === true; }
+function voiceReady() { return cloudVoiceReady() || deviceVoiceChosen(); }
 
 function speakDevice(text) {
   if (!("speechSynthesis" in window)) return;
@@ -297,15 +301,14 @@ async function speak(text) {
   const seq = ++speakSeq;
   player.pause();
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  if (!cloudVoiceReady()) return speakDevice(display(text));
+  if (deviceVoiceChosen()) return speakDevice(display(text));
+  if (!cloudVoiceReady()) return; // no natural voice set up: stay silent, the text is on the screen
   // All sentences first (usually from the device), then play them in a row.
-  // If one cannot be made, the whole text goes to the device voice: never two voices in one answer.
   let clips;
   try {
     clips = await withTimeout(Promise.all(speechChunks(text).map(s => ttsAudio(data.tts, s, ttsOpts()))), 8000);
   } catch (e) {
-    console.warn("Cloud voice failed, using device voice", e);
-    if (seq === speakSeq) speakDevice(display(text));
+    console.warn("Natural voice failed, staying silent", e); // never fall back to the computer voice
     return;
   }
   for (const clip of clips) {
@@ -993,6 +996,7 @@ function renderAdmin() {
   $("adminTabs").querySelectorAll("button").forEach(b => b.onclick = () => { adminTab = b.dataset.k; renderAdmin(); });
   const body = $("adminBody");
   $("updateBar").classList.toggle("hidden", !updateReady);
+  $("voiceBar").classList.toggle("hidden", voiceReady() || adminTab === "helper");
   const keep = renderAdmin.last === adminTab ? $("admin").scrollTop : 0; // stay where you are, do not jump to the top
   renderAdmin.last = adminTab;
   body.innerHTML = "";
@@ -1081,14 +1085,16 @@ function adminHelper(el) {
   const langs = [["de", "Deutsch"], ["en", "English"], ...Object.values(data.customPacks).map(p => [p.code, p.name + " (geladen)"])];
   el.append(field("Sprache", data.lang, async v => { data.lang = v; await loadPack(v); renderAdmin(); }, { options: langs }));
 
-  const voices = ("speechSynthesis" in window ? speechSynthesis.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith(locale().slice(0, 2)));
-  el.append(field("Stimme für " + personaName(), data.voices[data.persona], v => data.voices[data.persona] = v,
-    { options: [["", "Automatisch"], ...voices.map(v => [v.name, v.name + " (" + v.lang + ")"])], hint: "Weitere Stimmen: iPad Einstellungen > Bedienungshilfen > Gesprochene Inhalte > Stimmen." }));
   const tts = data.tts;
-  el.insertAdjacentHTML("beforeend", '<h3>Natürliche Stimme</h3><p class="hint">Die Gerätestimme ist kostenlos, klingt aber oft blechern. Mit einem Sprachdienst klingt der Helfer natürlich. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Am besten einmal alles vorab vertonen: dann antwortet der Helfer sofort, auch ohne Internet. Fehlt ein Satz und der Dienst ist nicht erreichbar, spricht die Gerätestimme die ganze Antwort.</p>');
-  el.append(field("Sprachdienst", tts.provider, v => { tts.provider = v; tts.voices = { nora: "", aron: "" }; save(); renderAdmin(); },
-    { options: Object.entries(TTS_PRESETS).map(([k, p]) => [k, p.label]) }));
-  if (tts.provider !== "device") {
+  el.insertAdjacentHTML("beforeend", '<h3>Stimme</h3><p class="hint">Nora und Aron sprechen nur mit einer natürlichen Stimme. Dafür braucht es einmalig einen Schlüssel von Google (empfohlen, im Normalfall kostenlos) oder OpenAI. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Am besten einmal alles vorab vertonen: dann antwortet der Helfer sofort, auch ohne Internet. Fehlt ein Satz und der Dienst ist nicht erreichbar, bleibt es still und der Text steht auf dem Bildschirm. Die Computerstimme des Tablets springt nie von selbst ein.</p>');
+  el.append(field("Stimme", tts.provider, v => { tts.provider = v; tts.allowDevice = v === "device"; tts.voices = { nora: "", aron: "" }; save(); renderAdmin(); },
+    { options: [["none", "Keine Stimme (nur Text auf dem Bildschirm)"], ["google", "Google Chirp 3 HD, natürlich (empfohlen)"], ["openai", "OpenAI, natürlich"], ["device", "Computerstimme des Tablets (klingt künstlich, nicht empfohlen)"]] }));
+  if (tts.provider === "device") {
+    const voices = ("speechSynthesis" in window ? speechSynthesis.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith(locale().slice(0, 2)));
+    el.append(field("Computerstimme für " + personaName(), data.voices[data.persona], v => data.voices[data.persona] = v,
+      { options: [["", "Automatisch"], ...voices.map(v => [v.name, v.name + " (" + v.lang + ")"])] }));
+  }
+  if (tts.provider === "google" || tts.provider === "openai") {
     const preset = TTS_PRESETS[tts.provider];
     el.append(
       field("API-Schlüssel für den Sprachdienst", tts.apiKey, v => tts.apiKey = v, { type: "password",
@@ -1503,7 +1509,7 @@ function adminBackup(el) {
   const imp = document.createElement("div");
   imp.innerHTML = "<label>Sicherung laden</label><input type=\"file\" accept=\".json,application/json\">";
   imp.querySelector("input").onchange = async ev => {
-    try { data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang); toast("Geladen"); renderAdmin(); }
+    try { data = fixVoice(deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text()))); save(); await loadPack(data.lang); toast("Geladen"); renderAdmin(); }
     catch (e) { toast("Datei ungültig"); }
   };
   el.append(buttons(["Sicherung herunterladen", downloadBackup]), imp);
@@ -1575,7 +1581,7 @@ $("startGo").onclick = () => {
 };
 $("startImport").onchange = async ev => {
   try {
-    data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang);
+    data = fixVoice(deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text()))); save(); await loadPack(data.lang);
     speechReady = true; unlockAudio(); keepScreenOn();
     $("start").classList.add("hidden");
     applyFontScale(); renderAvatars(); renderHome(); startCamera(); lastGreet = Date.now(); greet();
@@ -1630,7 +1636,7 @@ function openWizard() {
       '<div class="wz-nextsteps">' +
       '<button data-go="schedule"><b>Tagesplan eintragen</b><span>Wer kommt wann? Pflegedienst, Tagespflege, Mahlzeiten.</span></button>' +
       '<button data-go="worries"><b>Sorgen hinterlegen</b><span>Fragen, die immer wieder kommen, und die beruhigende Antwort.</span></button>' +
-      '<button data-go="helper"><b>Natürliche Stimme wählen</b><span>Klingt wärmer als die Stimme des Tablets.</span></button>' +
+      '<button data-go="helper"><b>Stimme einrichten</b><span>Bis dahin zeigt die App Texte an, spricht aber nicht.</span></button>' +
       "</div>" +
       '<p class="wz-small">Tipp fürs iPad: In Safari auf Teilen tippen und „Zum Home-Bildschirm“ wählen. Dann läuft die App im Vollbild und nichts geht verloren.</p>',
       () => { finish(false); return false; },
@@ -1715,7 +1721,7 @@ setInterval(() => {
   // Already set up: show the clock right away (e.g. after a restart at night). The first touch switches the voice on.
   if (data.profile.name || data.profile.callName) {
     $("start").classList.add("hidden");
-    $("bubble").textContent = t("tapForVoice");
+    $("bubble").textContent = voiceReady() ? t("tapForVoice") : "";
     keepScreenOn(); startCamera();
   }
   if ("serviceWorker" in navigator) {

@@ -5,7 +5,7 @@
 // Every sentence is generated once and then kept on the device, so repeated sentences cost nothing and work offline.
 
 const TTS_PRESETS = {
-  device: { label: "Gerätestimme (kostenlos, offline)" },
+  device: { label: "Computerstimme des Tablets" },
   google: {
     label: "Google Chirp 3 HD (1 Mio. Zeichen/Monat gratis)",
     voices: {

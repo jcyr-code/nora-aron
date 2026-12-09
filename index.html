@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style id="critical">svg{max-width:48px;max-height:48px}svg.sky{max-width:none;max-height:none}.hidden{display:none!important}</style>
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 
@@ -106,6 +106,7 @@
     <button id="adminClose" data-t="close"></button>
   </div>
   <div class="update-bar hidden" id="updateBar"><span>Es gibt eine neue Version der App.</span><button onclick="location.reload()">Jetzt laden</button></div>
+  <div class="update-bar hidden" id="voiceBar"><span>Noch keine Stimme eingerichtet. Die App zeigt Texte an, spricht aber nicht.</span><button onclick="adminTab='helper';renderAdmin()">Stimme einrichten</button></div>
   <div class="tabs" id="adminTabs"></div>
   <div id="adminBody"></div>
 </section>
@@ -136,9 +137,9 @@
 <video id="cam" playsinline muted hidden></video>
 <canvas id="camCanvas" width="64" height="48" hidden></canvas>
 
-<script src="ai.js?v=21"></script>
-<script src="tts.js?v=21"></script>
-<script src="media.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="ai.js?v=22"></script>
+<script src="tts.js?v=22"></script>
+<script src="media.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>
