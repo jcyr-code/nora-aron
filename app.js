@@ -1417,16 +1417,27 @@ $("panelBack").onclick = closePanel;
   if (wasSleeping && Date.now() - lastGreet >= (Number(data.settings.greetEveryMin) || 0) * 60000) { lastGreet = Date.now(); greet(); }
 }, true));
 
-$("start").onclick = () => {
+$("startGo").onclick = () => {
   speechReady = true;
   unlockAudio();
   $("start").classList.add("hidden");
   keepScreenOn();
-  if (!data.profile.name && !data.profile.callName) return openWizard();
-  startCamera();
-  lastGreet = Date.now();
-  greet();
+  openWizard();
 };
+$("startImport").onchange = async ev => {
+  try {
+    data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang);
+    speechReady = true; unlockAudio(); keepScreenOn();
+    $("start").classList.add("hidden");
+    applyFontScale(); renderAvatars(); renderHome(); startCamera(); lastGreet = Date.now(); greet();
+  } catch (e) { toast("Diese Datei ist keine gültige Sicherung"); }
+};
+function renderWelcomeAvatars() {
+  const keep = [data.persona, data.personaPhoto];
+  data.personaPhoto = "";
+  document.querySelectorAll("[data-wlav]").forEach(el => { data.persona = el.dataset.wlav; el.innerHTML = avatarSvg(); });
+  [data.persona, data.personaPhoto] = keep;
+}
 
 /* ---------- First-run wizard: one question per screen ---------- */
 
@@ -1436,14 +1447,10 @@ function openWizard() {
   const rerun = !!(data.profile.callName || data.profile.name);
   const draft = { callName: data.profile.callName || "", name: data.profile.name || "", persona: data.persona, city: data.profile.city || "", family: [], pin: "" };
   const steps = [
-    () => step("Wie heißt die Person, die Nora oder Aron begleiten soll?",
-      '<input id="wzCall" placeholder="Rufname, z. B. Elvira" autocomplete="off"><input id="wzName" placeholder="Nachname (optional)" autocomplete="off">' +
-      '<p class="wz-small">Schon eine Sicherung? <label class="linkish">Datei laden<input id="wzImport" type="file" accept=".json,application/json" hidden></label></p>',
+    () => step("Für wen richtest du die App ein?",
+      '<label class="wz-label">Rufname</label><input id="wzCall" placeholder="z. B. Elvira" autocomplete="off"><label class="wz-label">Nachname (optional)</label><input id="wzName" placeholder="z. B. Muster" autocomplete="off">',
       () => { draft.callName = $("wzCall").value.trim(); draft.name = (draft.callName + " " + $("wzName").value.trim()).trim(); return !!draft.callName; },
-      () => { $("wzCall").value = draft.callName; $("wzName").value = draft.name.replace(draft.callName, "").trim();
-        $("wzImport").onchange = async ev => {
-        try { data = deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text())); save(); await loadPack(data.lang); finish(true); }
-        catch (e) { toast("Datei ungültig"); } }; }),
+      () => { $("wzCall").value = draft.callName; $("wzName").value = draft.name.replace(draft.callName, "").trim(); }),
     () => step("Wer soll " + draft.callName + " begleiten?",
       '<div class="wz-choice"><button data-p="nora"><div class="avatar big" data-wzav="nora"></div>Nora</button><button data-p="aron"><div class="avatar big" data-wzav="aron"></div>Aron</button></div>',
       () => true,
@@ -1466,12 +1473,20 @@ function openWizard() {
         if (photoBusy) await photoBusy;
         addFam(); renderFam(); toast("Hinzugefügt"); $("wzFName").focus();
       }; }),
-    () => step("Wähle eine PIN für die Einstellungen", '<input id="wzPin" inputmode="numeric" maxlength="8" placeholder="4 Ziffern">' +
-      '<p class="wz-small">Mit der PIN kommen nur Angehörige in die Einstellungen. Sie öffnen sich über das Zahnrad oben rechts.</p>',
+    () => step("Schütze die Einstellungen mit einer PIN", '<input id="wzPin" inputmode="numeric" maxlength="8" placeholder="4 Ziffern">',
       () => { draft.pin = $("wzPin").value.trim(); return draft.pin.length >= 4 || (rerun && !draft.pin); },
       () => { if (rerun) $("wzPin").placeholder = "Leer lassen = bisherige PIN behalten"; }),
-    () => step("Fertig!", '<p class="wz-small">Termine, Besuche, Sorgen und eine natürliche Stimme kannst du jederzeit in den Einstellungen ergänzen. Am einfachsten: „Im Gespräch einrichten“.</p>',
-      () => { finish(false); return false; }, null, false, "Los geht’s")
+    () => step(draft.callName + " ist eingerichtet",
+      '<p class="wz-small">Diese drei Dinge machen die App erst richtig hilfreich. Du kannst sie jetzt oder später erledigen:</p>' +
+      '<div class="wz-nextsteps">' +
+      '<button data-go="schedule"><b>Tagesplan eintragen</b><span>Wer kommt wann? Pflegedienst, Tagespflege, Mahlzeiten.</span></button>' +
+      '<button data-go="worries"><b>Sorgen hinterlegen</b><span>Fragen, die immer wieder kommen, und die beruhigende Antwort.</span></button>' +
+      '<button data-go="helper"><b>Natürliche Stimme wählen</b><span>Klingt wärmer als die Stimme des Tablets.</span></button>' +
+      "</div>" +
+      '<p class="wz-small">Tipp fürs iPad: In Safari auf Teilen tippen und „Zum Home-Bildschirm“ wählen. Dann läuft die App im Vollbild und nichts geht verloren.</p>',
+      () => { finish(false); return false; },
+      () => w.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { finish(false); adminTab = b.dataset.go; openAdmin(); }),
+      false, "Zum Startbildschirm")
   ];
   let i = 0;
   let pendingPhoto = null, photoBusy = null;
@@ -1489,13 +1504,27 @@ function openWizard() {
     $("wzFam").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { draft.family = draft.family.filter(f => f.id !== b.dataset.del); renderFam(); });
     $("wzFPhoto").onchange = ev => { photoBusy = resizeImage(ev.target.files[0], 480).then(p => { pendingPhoto = p; }).catch(() => { pendingPhoto = null; toast("Das Foto konnte nicht gelesen werden"); }); };
   }
+  const STEP_NAMES = ["Person", "Begleitung", "Zuhause", "Familie", "PIN", "Fertig"];
+  const STEP_LEADS = [
+    "Mit dem Rufnamen wird sie angesprochen.",
+    "Eine vertraute Figur, die immer gleich aussieht und gleich klingt.",
+    "Damit die Antwort auf „Wo bin ich?“ stimmt.",
+    "Mit Foto erkennt sie ihre Liebsten leichter. Notfallkontakte erscheinen unter „Ich brauche Hilfe“.",
+    "So kann nichts versehentlich verstellt werden. Die Einstellungen öffnest du später über das Zahnrad oben rechts.",
+    "Das Wichtigste steht. Ab jetzt begleitet " + "die App durch den Tag."
+  ];
   function step(title, html, ok, after, noNext, nextLabel) {
-    w.innerHTML = '<div class="wz-box"><p class="wz-count">' + (i + 1) + " / " + steps.length + '</p><h2>' + esc(title) + "</h2>" + html +
+    w.innerHTML = '<div class="wz"><aside class="wz-side"><div class="wz-brand">Nora &amp; Aron</div><ol class="wz-steps">' +
+      STEP_NAMES.map((n, k) => '<li class="' + (k < i ? "done" : k === i ? "now" : "") + '"><span>' + (k < i ? "✓" : k + 1) + "</span>" + n + "</li>").join("") + "</ol>" +
+      '<div class="wz-sidefoot">Alle Angaben bleiben auf diesem Gerät.</div></aside>' +
+      '<div class="wz-box"><p class="wz-count">Schritt ' + (i + 1) + " von " + steps.length + '</p><div class="wz-bar"><span style="width:' + Math.round((i + 1) / steps.length * 100) + '%"></span></div>' +
+      "<h2>" + esc(title) + '</h2><p class="wz-lead">' + esc(STEP_LEADS[i]) + "</p>" + html +
       '<div class="wz-nav">' + (i > 0 ? '<button id="wzBack">Zurück</button>' : "<span></span>") +
-      (noNext ? "" : '<button class="accent" id="wzNext">' + esc(nextLabel || "Weiter") + "</button>") + "</div></div>";
+      (noNext ? "" : '<button class="accent" id="wzNext">' + esc(nextLabel || "Weiter") + "</button>") + "</div></div></div>";
     w._ok = ok;
     if ($("wzBack")) $("wzBack").onclick = () => { i--; steps[i](); };
     if ($("wzNext")) $("wzNext").onclick = next;
+    w.querySelectorAll(".wz-box input:not([type=file]):not([type=checkbox])").forEach(inp => inp.addEventListener("keydown", e => { if (e.key === "Enter" && inp.id !== "wzFName" && inp.id !== "wzFRel" && inp.id !== "wzFPhone") next(); }));
     const first = w.querySelector("input:not([type=file])"); if (first) setTimeout(() => first.focus(), 50);
     if (after) after();
   }
@@ -1528,6 +1557,7 @@ setInterval(() => {
   await loadPack(data.lang);
   applyFontScale();
   renderAvatars();
+  renderWelcomeAvatars();
   renderHome();
   $("bubble").onclick = () => { if (lastSaid) speak(lastSaid); };
   // Already set up: show the clock right away (e.g. after a restart at night). The first touch switches the voice on.

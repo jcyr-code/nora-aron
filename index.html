@@ -17,8 +17,23 @@
 
 <!-- Start overlay: one tap unlocks speech and audio on iPad -->
 <div id="start" class="overlay start">
-  <div class="avatar big" data-avatar></div>
-  <p data-t="tapToStart"></p>
+  <div class="welcome">
+    <div class="wl-hero">
+      <div class="wl-avatars"><div class="avatar big" data-wlav="nora"></div><div class="avatar big" data-wlav="aron"></div></div>
+      <h1>Nora &amp; Aron</h1>
+      <p class="wl-claim">Die ruhige Begleitung für Menschen mit Demenz. Auf einem Tablet, das einfach da ist.</p>
+    </div>
+    <div class="wl-main">
+      <ul class="wl-points">
+        <li><span class="ico t-today"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><b>Gibt Orientierung</b>Sagt Tag, Uhrzeit und was als Nächstes kommt.</div></li>
+        <li><span class="ico t-worry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg></span><div><b>Beruhigt</b>Beantwortet wiederkehrende Sorgen immer gleich und freundlich.</div></li>
+        <li><span class="ico t-family"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.900-6 6.5-6s6.5 2.400 6.5 6"/><circle cx="17.5" cy="9" r="2.8"/><path d="M17 14.2c2.8.3 5 2.400 5 5.3"/></svg></span><div><b>Hält die Familie nah</b>Zeigt Gesichter, Fotos, Musik und wen man anrufen kann.</div></li>
+      </ul>
+      <button class="accent wl-go" id="startGo">Einrichtung starten</button>
+      <p class="wl-note">Dauert etwa 3 Minuten. Alle Angaben bleiben auf diesem Gerät.</p>
+      <label class="linkish wl-import">Ich habe schon eine Sicherung<input id="startImport" type="file" accept=".json,application/json" hidden></label>
+    </div>
+  </div>
 </div>
 
 <!-- First-run wizard -->
