@@ -87,7 +87,9 @@
     "checkinOther": "Tell me something else",
     "checkinBack": "All good after all",
     "familyEmpty": "Nobody has been added here yet.",
-    "micError": "Sorry, I could not hear you. Please type your question."
+    "micError": "Sorry, I could not hear you. Please type your question.",
+    "weekdayIs": "Today is {weekday}.",
+    "dayIs": "It is {date}."
   },
   "weekdaysShort": [
     "Mon",

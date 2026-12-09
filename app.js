@@ -135,8 +135,8 @@ function roundedTime(d) {
   return r;
 }
 function spokenClock(d) {
-  if (!pack || pack.code !== "de") return fmtTime(d);
   const r = roundedTime(d), h = r.getHours(), m = r.getMinutes();
+  if (!pack || pack.code !== "de") return fmtTime(r);
   const hr = x => DE_HOURS[x % 12], next = hr(h + 1);
   return {
     0: (h % 12 === 1 ? "ein" : hr(h)) + " Uhr", 5: "fünf nach " + hr(h), 10: "zehn nach " + hr(h), 15: "Viertel nach " + hr(h),
@@ -145,7 +145,7 @@ function spokenClock(d) {
   }[m];
 }
 function timeSentence(d = new Date(), key = "timeIs") {
-  const r = pack && pack.code === "de" ? roundedTime(d) : d;
+  const r = roundedTime(d);
   return t(key, { time: spokenClock(d), daypart: t("in_" + daypart(r.getHours())) });
 }
 function dateSentence(d = new Date()) { return t("dateIs", { weekday: fmtWeekday(d), date: fmtDate(d) }); }
@@ -254,7 +254,7 @@ function unlockAudio() {
 }
 function cloudVoiceReady() { return (data.tts.provider === "google" || data.tts.provider === "openai") && !!data.tts.apiKey; }
 function deviceVoiceChosen() { return data.tts.provider === "device" && data.tts.allowDevice === true; }
-function voiceReady() { return cloudVoiceReady() || deviceVoiceChosen(); }
+function voiceReady() { return cloudVoiceReady() || deviceVoiceChosen() || !!voicePack || recs.size > 0; }
 
 function speakDevice(text) {
   if (!("speechSynthesis" in window)) return;
@@ -302,20 +302,198 @@ async function speak(text) {
   player.pause();
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (deviceVoiceChosen()) return speakDevice(display(text));
-  if (!cloudVoiceReady()) return; // no natural voice set up: stay silent, the text is on the screen
-  // All sentences first (usually from the device), then play them in a row.
+  // Order: a relative's own recording, then the chosen natural voice, then the voice pack that ships with the app.
+  // What has no voice stays silent (the text is on the screen). The computer voice never steps in.
   let clips;
-  try {
-    clips = await withTimeout(Promise.all(speechChunks(text).map(s => ttsAudio(data.tts, s, ttsOpts()))), 8000);
-  } catch (e) {
-    console.warn("Natural voice failed, staying silent", e); // never fall back to the computer voice
-    return;
+  const own = recordingFor(text);
+  if (own) clips = [own];
+  else {
+    try { clips = (await withTimeout(Promise.all(speechChunks(text).map(c => clipsFor(c))), 8000)).flat(); }
+    catch (e) { console.warn("No voice for this text, staying silent", e); return; }
   }
   for (const clip of clips) {
     if (seq !== speakSeq) return; // something newer is being said
     await playClip(clip);
   }
 }
+
+/* ---------- Voice pack (ships with the app, no key needed) and relatives' own recordings ---------- */
+
+let voicePack = null, voicePackDir = "", voicePackLoading = Promise.resolve();
+const recs = new Map(); // "worry:<id>" | "family:<id>" | "schedule:<id>" -> recorded audio
+const packDir = (persona = data.persona) => (pack ? pack.code : data.lang) + "-" + persona;
+function loadVoicePack() {
+  const dir = packDir();
+  voicePackLoading = fetch("voice/" + dir + "/index.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(async idx => {
+      if (!idx) { // offline: the index kept from last time
+        const kept = await ttsDb.get("packindex|" + dir);
+        if (kept) idx = JSON.parse(await kept.text());
+      } else ttsDb.put("packindex|" + dir, new Blob([JSON.stringify(idx)]));
+      voicePack = idx && idx.clips ? idx : null; voicePackDir = dir;
+    });
+  return voicePackLoading;
+}
+async function packClip(text) {
+  await voicePackLoading;
+  const file = voicePack && voicePack.clips[text];
+  if (!file) return null;
+  const key = "pack|" + voicePackDir + "|" + file;
+  const kept = await ttsDb.get(key);
+  if (kept) return kept;
+  const res = await fetch("voice/" + voicePackDir + "/" + file).catch(() => null);
+  if (!res || !res.ok) return null;
+  const blob = await res.blob();
+  ttsDb.put(key, blob);
+  return blob;
+}
+// Keeps the whole pack on the device, so it also speaks without internet.
+let packKeeping = false;
+async function keepVoicePack() {
+  await voicePackLoading;
+  if (packKeeping || !voicePack || !navigator.onLine) return;
+  const mark = voicePackDir + "|" + (voicePack.version || "");
+  if (data.tts.packKept === mark) return;
+  packKeeping = true;
+  const list = Object.keys(voicePack.clips); let i = 0, failed = 0;
+  const worker = async () => { while (i < list.length) { const c = await packClip(list[i++]).catch(() => null); if (!c) failed++; } };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (!failed) { data.tts.packKept = mark; save(); }
+  packKeeping = false;
+}
+// A personal sentence has no clip in the pack: say the general form instead ("Guten Morgen." for "Guten Morgen, Elvira.").
+const fmtDayMonth = d => new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" }).format(d);
+function generalForm(chunk) {
+  const d = new Date(), name = callName();
+  if (name) for (const h of [3, 8, 12, 19]) { const g = t(greetingWord(h)); if (chunk === g + ", " + name + ".") return [g + "."]; }
+  if (chunk === dateSentence(d) || chunk === t("todayIs", { weekday: fmtWeekday(d), date: fmtDate(d) })) return [t("weekdayIs", { weekday: fmtWeekday(d) }), t("dayIs", { date: fmtDayMonth(d) })];
+  if (hasText("nowIsTime") && chunk === nowSentence(d)) return [timeSentence(d)];
+  if (data.profile.city && chunk === homeSentence()) return [t("youAreHome", { place: "" })];
+  return null;
+}
+async function clipsFor(chunk) {
+  if (cloudVoiceReady()) { try { return [await ttsAudio(data.tts, chunk, ttsOpts())]; } catch (e) { /* offline or key problem: try the pack */ } }
+  const direct = await packClip(chunk);
+  if (direct) return [direct];
+  const general = generalForm(chunk);
+  if (!general) return [];
+  return (await Promise.all(general.map(packClip))).filter(Boolean);
+}
+// Every sentence that is the same for all families: this is what the voice pack holds.
+function packCatalog() {
+  const set = new Set();
+  const add = s => speechChunks(s).forEach(c => set.add(c));
+  [3, 8, 12, 19].forEach(h => add(t(greetingWord(h)) + "."));
+  for (let i = 0; i < 7; i++) add(t("weekdayIs", { weekday: fmtWeekday(new Date(2024, 0, 1 + i)) }));
+  for (let i = 0; i < 366; i++) add(t("dayIs", { date: fmtDayMonth(new Date(2024, 0, 1 + i)) }));
+  if (hasText("timeIs")) for (let m = 0; m < 1440; m += 5) add(timeSentence(new Date(2024, 0, 1, Math.floor(m / 60), m % 60)));
+  add(t("youAreHome", { place: "" })); add(DEFAULT_DATA.settings.nightMessage);
+  FIXED_SPEECH.forEach(k => add(t(k)));
+  return [...set];
+}
+const FIXED_SPEECH = ["allGood", "needSomething", "checkinQ", "checkinWhat", "worryIntro", "talkIntro", "familyIntro", "familyEmpty",
+  "niceIntro", "niceEmpty", "nothingToday", "noContacts", "noAi", "micError", "tapForVoice"];
+
+const personSentence = p => (p.relation ? t("isYour", { name: p.name, relation: p.relation }) : p.name) + (p.note ? ". " + p.note : "");
+function recordingFor(text) {
+  if (!recs.size) return null;
+  const s = display(text);
+  const w = data.worries.find(w => w.answer === s && recs.has("worry:" + w.id));
+  if (w) return recs.get("worry:" + w.id);
+  const p = data.family.find(p => p.name && recs.has("family:" + p.id) && personSentence(p) === s);
+  if (p) return recs.get("family:" + p.id);
+  const e = data.schedule.find(e => recs.has("schedule:" + e.id) && entrySpeech(e) === s);
+  return e ? recs.get("schedule:" + e.id) : null;
+}
+function dropRec(id) { ["worry:", "family:", "schedule:"].forEach(k => { if (recs.has(k + id)) { recs.delete(k + id); mediaDb.del(k + id).catch(() => {}); } }); }
+async function loadRecordings() { recs.clear(); (await mediaDb.all("rec")).forEach(r => recs.set(r.id, r.blob)); }
+// "Record it yourself" for one entry: a familiar voice calms more than any other.
+function recordField(key, label) {
+  const wrap = document.createElement("div"); wrap.className = "recfield";
+  wrap.innerHTML = "<label>" + esc(label) + "</label>";
+  const status = document.createElement("p"); status.className = "hint";
+  const rec = createRecorder();
+  const row = buttons(
+    ["🎤 Selbst einsprechen", async function () {
+      if (!rec.active) {
+        try { await rec.start(); this.textContent = "■ Aufnahme beenden und speichern"; this.classList.add("recording"); status.textContent = "Aufnahme läuft … sprich jetzt ruhig und deutlich."; }
+        catch (e) { status.textContent = "Mikrofon nicht verfügbar: " + e.message; }
+      } else {
+        const blob = await rec.stop(); this.textContent = "🎤 Selbst einsprechen"; this.classList.remove("recording");
+        if (blob && blob.size) { try { await mediaDb.put({ id: key, kind: "rec", blob, created: Date.now() }); recs.set(key, blob); toast(t("saved")); } catch (e) { toast("Speichern hat nicht geklappt"); } }
+        draw();
+      }
+    }],
+    ["Anhören", () => { speechReady = true; speakSeq++; player.pause(); playClip(recs.get(key)); }],
+    ["Aufnahme löschen", async () => { await mediaDb.del(key); recs.delete(key); draw(); }, "danger"]
+  );
+  const [, play, del] = row.children;
+  const draw = () => {
+    const has = recs.has(key);
+    status.textContent = has ? "Eigene Aufnahme vorhanden. Sie wird an dieser Stelle abgespielt." : "Noch keine eigene Aufnahme.";
+    play.classList.toggle("hidden", !has); del.classList.toggle("hidden", !has);
+  };
+  draw();
+  wrap.append(row, status);
+  return wrap;
+}
+
+// Minimal zip writer (no compression: mp3 is already compressed) for the voice pack download.
+function makeZip(files) {
+  const crcTable = makeZip.t || (makeZip.t = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+  const crc = u8 => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  for (const { name, bytes } of files) {
+    const n = enc.encode(name), c = crc(bytes);
+    const head = new DataView(new ArrayBuffer(30));
+    head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x0800, true); head.setUint32(14, c, true);
+    head.setUint32(18, bytes.length, true); head.setUint32(22, bytes.length, true); head.setUint16(26, n.length, true);
+    parts.push(head.buffer, n, bytes);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint16(8, 0x0800, true); cen.setUint32(16, c, true);
+    cen.setUint32(20, bytes.length, true); cen.setUint32(24, bytes.length, true); cen.setUint16(28, n.length, true); cen.setUint32(42, offset, true);
+    central.push(cen.buffer, n);
+    offset += 30 + n.length + bytes.length;
+  }
+  const size = central.reduce((a, x) => a + (x.byteLength ?? x.length), 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+}
+// Makes the voice pack for the current language with the chosen natural voices of Nora and Aron and downloads it as one file.
+async function buildVoicePack(onProgress) {
+  const list = packCatalog(), files = [];
+  let done = 0, failed = 0;
+  const total = list.length * 2;
+  for (const persona of ["nora", "aron"]) {
+    const clips = {}; let next = 0;
+    const opts = { persona, langCode: locale(), rate: data.settings.speechRate };
+    const worker = async () => {
+      while (next < list.length) {
+        const n = next++, text = list[n];
+        try {
+          let blob;
+          try { blob = await ttsAudio(data.tts, text, opts); } catch (e) { await new Promise(r => setTimeout(r, 4000)); blob = await ttsAudio(data.tts, text, opts); }
+          const file = String(n).padStart(4, "0") + ".mp3";
+          files.push({ name: "voice/" + packDir(persona) + "/" + file, bytes: new Uint8Array(await blob.arrayBuffer()) });
+          clips[text] = file;
+        } catch (e) { failed++; }
+        done++; if (onProgress) onProgress(done, total, failed);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    const voice = (data.tts.voices && data.tts.voices[persona]) || TTS_PRESETS[data.tts.provider].voices[persona][0];
+    const index = { version: todayKey(), lang: pack.code, persona, provider: data.tts.provider, voice, rate: data.settings.speechRate, clips };
+    files.push({ name: "voice/" + packDir(persona) + "/index.json", bytes: new TextEncoder().encode(JSON.stringify(index)) });
+  }
+  if (failed < total / 20) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(makeZip(files)); a.download = "nora-aron-sprachpaket-" + pack.code + ".zip"; a.click();
+  }
+  return { total, failed };
+}
+
 /* ---------- Voicing ahead: every sentence the helper can say, made once while there is internet ---------- */
 
 // All sentences for the coming days: greetings, date and time (every five minutes), plan, visits, worries, family, fixed texts.
@@ -678,7 +856,7 @@ function adminNice(el) {
   const lists = document.createElement("div");
   const refresh = async () => {
     lists.innerHTML = "";
-    const items = await mediaDb.all();
+    const items = (await mediaDb.all()).filter(it => it.kind !== "rec");
     for (const it of items) {
       const c = document.createElement("div"); c.className = "card";
       if (it.kind === "photo") c.insertAdjacentHTML("beforeend", '<img class="thumb" src="' + it.dataUrl + '">');
@@ -792,7 +970,7 @@ function openFamily() {
   openPanel(t("familyIntro"), html);
   $("panelBody").querySelectorAll(".person").forEach(el => el.onclick = () => {
     const p = data.family.find(x => x.id === el.dataset.id);
-    const text = (p.relation ? t("isYour", { name: p.name, relation: p.relation }) : p.name) + (p.note ? ". " + p.note : "");
+    const text = personSentence(p);
     $("famAnswer").textContent = text;
     $("panel").scrollTop = 0;
     say(text);
@@ -1072,7 +1250,7 @@ function adminPerson(el) {
 
 function adminHelper(el) {
   el.append(
-    field("Helfer", data.persona, v => { data.persona = v; renderAvatars(); }, { options: [["nora", "Nora (weiblich)"], ["aron", "Aron (männlich)"]] }),
+    field("Helfer", data.persona, async v => { data.persona = v; renderAvatars(); await loadVoicePack(); renderAdmin(); }, { options: [["nora", "Nora (weiblich)"], ["aron", "Aron (männlich)"]] }),
     field("Eigener Name für den Helfer (optional)", data.personaName, v => data.personaName = v, { placeholder: personaName(), advanced: true })
   );
   const photo = document.createElement("div");
@@ -1083,10 +1261,13 @@ function adminHelper(el) {
   el.append(photo, rmPhoto);
 
   const langs = [["de", "Deutsch"], ["en", "English"], ...Object.values(data.customPacks).map(p => [p.code, p.name + " (geladen)"])];
-  el.append(field("Sprache", data.lang, async v => { data.lang = v; await loadPack(v); renderAdmin(); }, { options: langs }));
+  el.append(field("Sprache", data.lang, async v => { data.lang = v; await loadPack(v); await loadVoicePack(); renderAdmin(); }, { options: langs }));
 
   const tts = data.tts;
-  el.insertAdjacentHTML("beforeend", '<h3>Stimme</h3><p class="hint">Nora und Aron sprechen nur mit einer natürlichen Stimme. Dafür braucht es einmalig einen Schlüssel von Google (empfohlen, im Normalfall kostenlos) oder OpenAI. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Am besten einmal alles vorab vertonen: dann antwortet der Helfer sofort, auch ohne Internet. Fehlt ein Satz und der Dienst ist nicht erreichbar, bleibt es still und der Text steht auf dem Bildschirm. Die Computerstimme des Tablets springt nie von selbst ein.</p>');
+  el.insertAdjacentHTML("beforeend", '<h3>Stimme</h3><p class="hint">Nora und Aron sprechen nur mit einer natürlichen Stimme. Dafür braucht es einmalig einen Schlüssel von Google (empfohlen, im Normalfall kostenlos) oder OpenAI. Jeder Satz wird nur einmal erzeugt und dann auf dem Gerät gespeichert. Am besten einmal alles vorab vertonen: dann antwortet der Helfer sofort, auch ohne Internet. Was keine Stimme hat, bleibt still und steht als Text auf dem Bildschirm. Die Computerstimme des Tablets springt nie von selbst ein.</p>' +
+    '<p class="hint"><b>' + (voicePack ? "Sprachpaket vorhanden:" : "Noch kein Sprachpaket für diese Sprache:") + "</b> " +
+    (voicePack ? personaName() + " spricht Tag, Uhrzeit, Begrüßung und Standardsätze auch ohne Schlüssel." : "Ohne Schlüssel sind nur eigene Aufnahmen zu hören.") +
+    " Persönliche Sätze könnt ihr bei Sorgen, Familie und Tagesplan selbst einsprechen.</p>");
   el.append(field("Stimme", tts.provider, v => { tts.provider = v; tts.allowDevice = v === "device"; tts.voices = { nora: "", aron: "" }; save(); renderAdmin(); },
     { options: [["none", "Keine Stimme (nur Text auf dem Bildschirm)"], ["google", "Google Chirp 3 HD, natürlich (empfohlen)"], ["openai", "OpenAI, natürlich"], ["device", "Computerstimme des Tablets (klingt künstlich, nicht empfohlen)"]] }));
   if (tts.provider === "device") {
@@ -1127,6 +1308,20 @@ function adminHelper(el) {
         ? r.failed + " von " + r.total + " Sätzen gingen nicht. Bitte Internet und Schlüssel prüfen und noch einmal tippen."
         : "Fertig: " + r.total + " Sätze sind auf dem Gerät gespeichert.";
     }]), pre);
+
+    // For the maintainers: the pack that lets every family hear Nora and Aron without a key.
+    const pk = document.createElement("div"); pk.dataset.adv = "1";
+    const pkOut = document.createElement("p"); pkOut.className = "hint";
+    pk.innerHTML = '<h3>Sprachpaket für alle Familien erzeugen</h3><p class="hint">Vertont mit den oben gewählten Stimmen von Nora und Aron alle allgemeinen Sätze (rund ' + packCatalog().length + ' je Figur) und lädt sie als eine Datei herunter. Diese Datei wird einmal in die App eingebaut, danach braucht keine Familie mehr einen Schlüssel für Tag, Uhrzeit und Standardsätze. Dauert einige Minuten, bitte das Fenster offen lassen.</p>';
+    pk.append(buttons(["Sprachpaket erzeugen und herunterladen", async function () {
+      if (!cloudVoiceReady()) { pkOut.textContent = "Bitte zuerst Stimme und Schlüssel eintragen."; return; }
+      this.disabled = true;
+      const r = await buildVoicePack((n, total, failed) => { pkOut.textContent = "Vertone " + n + " von " + total + (failed ? " (" + failed + " fehlgeschlagen)" : "") + " …"; });
+      this.disabled = false;
+      pkOut.textContent = r.failed >= r.total / 20 ? r.failed + " von " + r.total + " Sätzen gingen nicht. Bitte Schlüssel und Internet prüfen und noch einmal tippen. Schon fertige Sätze bleiben gespeichert."
+        : "Fertig. Die Datei liegt jetzt in deinen Downloads." + (r.failed ? " " + r.failed + " Sätze fehlen noch, ein zweiter Durchlauf ergänzt sie." : "");
+    }]), pkOut);
+    el.append(pk);
   }
   el.append(field("Schriftgröße", String(data.settings.fontScale || 1), v => { data.settings.fontScale = Number(v); applyFontScale(); }, { options: [["0.85", "Kleiner"], ["1", "Normal"], ["1.15", "Groß"], ["1.3", "Sehr groß"]] }));
   el.append(field("Sprechtempo", data.settings.speechRate, v => data.settings.speechRate = v, { options: [["0.75", "Langsam"], ["0.9", "Ruhig"], ["1", "Normal"]] }));
@@ -1179,7 +1374,8 @@ function adminFamily(el) {
       field("Notfallkontakt", String(p.prio || 0), rerender(v => p.prio = Number(v)), { options: [["0", "Nein"], ["1", "Ja, zuerst anrufen (1)"], ["2", "Ja, als Zweites (2)"], ["3", "Ja, als Drittes (3)"]] }),
       field("Notiz", p.note, v => p.note = v, { placeholder: "z. B. wohnt in Köln, kommt sonntags" }),
       img,
-      buttons([t("remove"), () => { data.family = data.family.filter(x => x !== p); famOpen = null; save(); renderAdmin(); }, "danger"],
+      recordField("family:" + p.id, "Eigener Gruß, z. B. „Ich bin Anna, deine Tochter. Ich hab dich lieb.“"),
+      buttons([t("remove"), () => { data.family = data.family.filter(x => x !== p); dropRec(p.id); famOpen = null; save(); renderAdmin(); }, "danger"],
         ["Fertig", () => { famOpen = null; renderAdmin(); toast(t("saved")); }])
     );
     c.classList.add("fam-open");
@@ -1220,7 +1416,7 @@ function entryList(el, tab, items, { addLabel, make, title, sub, badge, form, re
     head.onclick = () => { openEntry[tab] = open ? null : it.id; renderAdmin(); };
     if (!open) { el.append(head); continue; }
     const c = card(head, ...form(it), buttons(
-      [t("remove"), () => { remove(it); openEntry[tab] = null; save(); renderAdmin(); }, "danger"],
+      [t("remove"), () => { remove(it); dropRec(it.id); openEntry[tab] = null; save(); renderAdmin(); }, "danger"],
       ["Fertig", () => { openEntry[tab] = null; renderAdmin(); toast(t("saved")); }]));
     c.classList.add("fam-open");
     el.append(c);
@@ -1255,7 +1451,8 @@ function adminSchedule(el) {
         field("Art", e.kind, v => e.kind = v, { options: [["event", "Termin"], ["visit", "Besuch (jemand kommt ins Haus)"], ["hint", "Hinweis (nur Erinnerung)"]] }),
         field("Titel", e.title, v => e.title = v, { placeholder: "z. B. die Tagespflege", hint: "Bei Besuchen so, wie man es im Satz sagt, z. B. „die AWO“. Dann kann die Person fragen: „Kommt die AWO noch?“" }),
         daysField(e), times, rem,
-        field("Was der Helfer sagen soll (optional)", e.say, v => e.say = v, { type: "textarea", placeholder: "z. B. Gleich kommt die AWO wegen deiner Tabletten." })
+        field("Was der Helfer sagen soll (optional)", e.say, v => e.say = v, { type: "textarea", placeholder: "z. B. Gleich kommt die AWO wegen deiner Tabletten." }),
+        recordField("schedule:" + e.id, "Erinnerung mit eigener Stimme (optional)")
       ];
     }
   });
@@ -1272,6 +1469,7 @@ function adminWorries(el) {
     form: w => [
       field("Sorge / Frage", w.question, v => w.question = v, { placeholder: "Der Boden ist voller Staub" }),
       field("Antwort", w.answer, v => w.answer = v, { type: "textarea", placeholder: "Der Boden ist sauber. Er ist weiß lasiert, deshalb sieht er so hell aus." }),
+      recordField("worry:" + w.id, "Antwort mit eigener Stimme (empfohlen)"),
       buttons(["Antwort zur Probe hören", () => { speechReady = true; speak(w.answer); }])
     ]
   });
@@ -1584,6 +1782,7 @@ $("startImport").onchange = async ev => {
     data = fixVoice(deepMerge(structuredClone(DEFAULT_DATA), JSON.parse(await ev.target.files[0].text()))); save(); await loadPack(data.lang);
     speechReady = true; unlockAudio(); keepScreenOn();
     $("start").classList.add("hidden");
+    await loadVoicePack();
     applyFontScale(); renderAvatars(); renderHome(); startCamera(); lastGreet = Date.now(); greet();
   } catch (e) { toast("Diese Datei ist keine gültige Sicherung"); }
 };
@@ -1689,6 +1888,7 @@ function openWizard() {
       data.profile.callName = draft.callName; data.profile.name = draft.name; data.profile.city = draft.city;
       data.persona = draft.persona; data.family.push(...draft.family); if (draft.pin) data.pin = draft.pin;
       save();
+      loadVoicePack();
     }
     w.classList.add("hidden");
     renderAvatars(); renderHome(); startCamera();
@@ -1707,12 +1907,14 @@ setInterval(() => {
   checkinTick();
   if (data.drive.folderUrl && navigator.onLine && Date.now() - (data.drive.lastSync || 0) > 3 * 3600000 && $("admin").classList.contains("hidden")) { data.drive.lastSync = Date.now(); syncDrive(); }
   if (prefetchDue() && Date.now() - startedAt > 60000 && Date.now() - lastPrefetchTry > 30 * 60000) { lastPrefetchTry = Date.now(); prefetchSpeech().catch(() => {}); }
+  if (Date.now() - startedAt > 30000) keepVoicePack().catch(() => {});
   if (mediaPlaying || listening) lastActivity = Date.now(); // do not dim while music plays or someone is speaking
   if (!sleeping && Date.now() - lastActivity > (Number(data.settings.sleepAfterMin) || 2) * 60000) goSleep();
 }, 5000);
 
 (async () => {
   await loadPack(data.lang);
+  await Promise.all([loadVoicePack(), loadRecordings().catch(() => {})]);
   applyFontScale();
   renderAvatars();
   renderWelcomeAvatars();

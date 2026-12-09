@@ -358,3 +358,10 @@ button.item { text-align: left; width: 100%; }
 .wizard .wz-box { padding: 30px 56px; gap: 12px; }
 .wz-nextsteps button { padding: 12px 18px; } .wz-nextsteps { gap: 10px; }
 svg { max-width: none; max-height: none; } /* undoes the safety limit that index.html sets in case this file is missing */
+
+.recfield { margin-top: 14px; padding: 12px 14px; background: var(--accent-soft); border-radius: 14px; }
+.recfield label { margin-top: 0; }
+.recfield .btns { margin-top: 8px; }
+.admin .recfield .btns button { background: #fff; color: var(--ink); box-shadow: 0 0 0 1.5px var(--line) inset; }
+.admin .recfield .btns button.danger { color: var(--warn); }
+.admin .recfield .btns button.recording { background: #fbe9e4; color: #8a2f22; }
